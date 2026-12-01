@@ -71,6 +71,22 @@ def build_chat_openai_kwargs(model_name: str, base_url: str, api_key: str) -> di
     return kwargs
 
 
+def extract_partial_ai_fields(
+    validation_errors: list[dict], allowed_fields: tuple[str, ...]
+) -> dict[str, str]:
+    """Recover valid string fields from Pydantic ValidationError.errors() payloads."""
+    partial: dict[str, str] = {}
+    for err in validation_errors:
+        candidate = err.get("input")
+        if not isinstance(candidate, dict):
+            continue
+        for field in allowed_fields:
+            value = candidate.get(field)
+            if isinstance(value, str) and value.strip():
+                partial[field] = value
+    return partial
+
+
 def raise_if_processing_failed(errors: list[str]) -> None:
     """Make a failed AI batch fail the workflow instead of publishing placeholders."""
     if errors:

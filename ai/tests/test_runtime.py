@@ -1,6 +1,10 @@
 import unittest
 
-from runtime import build_chat_openai_kwargs, raise_if_processing_failed
+from runtime import (
+    build_chat_openai_kwargs,
+    extract_partial_ai_fields,
+    raise_if_processing_failed,
+)
 
 
 class BuildChatOpenAIKwargsTests(unittest.TestCase):
@@ -65,6 +69,37 @@ class BuildChatOpenAIKwargsTests(unittest.TestCase):
         )
 
         self.assertNotIn("extra_body", kwargs)
+
+    def test_extract_partial_ai_fields_recovers_valid_fields_from_validation_errors(self):
+        """Catches losing already-generated fields when the LLM omits one required field."""
+        errors = [
+            {
+                "type": "missing",
+                "loc": ("conclusion",),
+                "msg": "Field required",
+                "input": {
+                    "tldr": "简明总结",
+                    "motivation": "研究动机",
+                    "method": "方法概述",
+                    "result": "实验结果",
+                    "extra_ignored": "should not be included",
+                },
+            }
+        ]
+
+        recovered = extract_partial_ai_fields(
+            errors, ("tldr", "motivation", "method", "result", "conclusion")
+        )
+
+        self.assertEqual(
+            {
+                "tldr": "简明总结",
+                "motivation": "研究动机",
+                "method": "方法概述",
+                "result": "实验结果",
+            },
+            recovered,
+        )
 
     def test_processing_error_is_reported_after_a_batch(self):
         """Catches swallowing authentication failures and publishing fallback summaries."""

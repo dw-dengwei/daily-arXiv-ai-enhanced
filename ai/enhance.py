@@ -12,6 +12,7 @@ import argparse
 from tqdm import tqdm
 
 import langchain_core.exceptions
+from pydantic import ValidationError
 from langchain_openai import ChatOpenAI
 from langchain.prompts import (
     ChatPromptTemplate,
@@ -20,7 +21,11 @@ from langchain.prompts import (
 )
 from structure import Structure
 from content_filter import is_sensitive
-from runtime import build_chat_openai_kwargs, raise_if_processing_failed
+from runtime import (
+    build_chat_openai_kwargs,
+    extract_partial_ai_fields,
+    raise_if_processing_failed,
+)
 
 if os.path.exists('.env'):
     dotenv.load_dotenv()
@@ -101,38 +106,71 @@ def process_single_item(chain, item: Dict, language: str) -> Dict:
         "conclusion": "Conclusion extraction failed"
     }
     
-    try:
-        response: Structure = chain.invoke({
-            "language": language,
-            "content": item['summary']
-        })
-        item['AI'] = response.model_dump()
-    except langchain_core.exceptions.OutputParserException as e:
-        # 尝试从错误信息中提取 JSON 字符串并修复
-        error_msg = str(e)
-        partial_data = {}
-        
-        if "Function Structure arguments:" in error_msg:
-            try:
-                # 提取 JSON 字符串
-                json_str = error_msg.split("Function Structure arguments:", 1)[1].strip().split('are not valid JSON')[0].strip()
-                # 预处理 LaTeX 数学符号 - 使用四个反斜杠来确保正确转义
-                json_str = json_str.replace('\\', '\\\\')
-                # 尝试解析修复后的 JSON
-                partial_data = json.loads(json_str)
-            except Exception as json_e:
-                print(f"Failed to parse JSON for {item.get('id', 'unknown')}: {json_e}", file=sys.stderr)
-        
-        # Merge partial data with defaults to ensure all fields exist
-        item['AI'] = {**default_ai_fields, **partial_data}
-        print(f"Using partial AI data for {item.get('id', 'unknown')}: {list(partial_data.keys())}", file=sys.stderr)
-    except Exception as e:
-        print(f"Unexpected error for {item.get('id', 'unknown')}: {e}", file=sys.stderr)
-        raise RuntimeError(f"AI request failed for {item.get('id', 'unknown')}") from e
+    max_parse_attempts = 2
+    for attempt in range(max_parse_attempts):
+        try:
+            response: Structure = chain.invoke({
+                "language": language,
+                "content": item['summary']
+            })
+            if response is None:
+                if attempt + 1 < max_parse_attempts:
+                    print(
+                        f"Empty structured response for {item.get('id', 'unknown')}, retrying...",
+                        file=sys.stderr,
+                    )
+                    continue
+                item['AI'] = dict(default_ai_fields)
+                print(
+                    f"Using default AI data for {item.get('id', 'unknown')} after empty response",
+                    file=sys.stderr,
+                )
+            else:
+                item['AI'] = response.model_dump()
+            break
+        except ValidationError as e:
+            if attempt + 1 < max_parse_attempts:
+                print(
+                    f"Validation error for {item.get('id', 'unknown')}, retrying: {e}",
+                    file=sys.stderr,
+                )
+                continue
+            partial_data = extract_partial_ai_fields(
+                e.errors(), tuple(default_ai_fields.keys())
+            )
+            item['AI'] = {**default_ai_fields, **partial_data}
+            print(
+                f"Using partial AI data after validation error for {item.get('id', 'unknown')}: {list(partial_data.keys())}",
+                file=sys.stderr,
+            )
+            break
+        except langchain_core.exceptions.OutputParserException as e:
+            # 尝试从错误信息中提取 JSON 字符串并修复
+            error_msg = str(e)
+            partial_data = {}
+            
+            if "Function Structure arguments:" in error_msg:
+                try:
+                    # 提取 JSON 字符串
+                    json_str = error_msg.split("Function Structure arguments:", 1)[1].strip().split('are not valid JSON')[0].strip()
+                    # 预处理 LaTeX 数学符号 - 使用四个反斜杠来确保正确转义
+                    json_str = json_str.replace('\\', '\\\\')
+                    # 尝试解析修复后的 JSON
+                    partial_data = json.loads(json_str)
+                except Exception as json_e:
+                    print(f"Failed to parse JSON for {item.get('id', 'unknown')}: {json_e}", file=sys.stderr)
+            
+            # Merge partial data with defaults to ensure all fields exist
+            item['AI'] = {**default_ai_fields, **partial_data}
+            print(f"Using partial AI data for {item.get('id', 'unknown')}: {list(partial_data.keys())}", file=sys.stderr)
+            break
+        except Exception as e:
+            print(f"Unexpected error for {item.get('id', 'unknown')}: {e}", file=sys.stderr)
+            raise RuntimeError(f"AI request failed for {item.get('id', 'unknown')}") from e
     
     # Final validation to ensure all required fields exist
     for field in default_ai_fields.keys():
-        if field not in item['AI']:
+        if field not in item['AI'] or not item['AI'][field]:
             item['AI'][field] = default_ai_fields[field]
 
     # 检查 AI 生成的所有字段
