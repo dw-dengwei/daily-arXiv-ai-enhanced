@@ -30,6 +30,42 @@ class BuildChatOpenAIKwargsTests(unittest.TestCase):
             kwargs["extra_body"],
         )
 
+    def test_deepseek_configuration_disables_thinking_with_extra_body(self):
+        """Catches 400 tool_choice errors when DeepSeek thinking mode defaults to enabled."""
+        kwargs = build_chat_openai_kwargs(
+            model_name="deepseek-v4-flash",
+            base_url="https://api.deepseek.com/v1",
+            api_key="deepseek-test-key",
+        )
+
+        self.assertEqual(
+            {"thinking": {"type": "disabled"}},
+            kwargs["extra_body"],
+        )
+
+    def test_deepseek_model_behind_custom_proxy_disables_thinking(self):
+        """Catches proxies/relays serving DeepSeek models under a non-deepseek hostname."""
+        kwargs = build_chat_openai_kwargs(
+            model_name="deepseek/deepseek-v4-flash",
+            base_url="https://proxy.example.com/v1",
+            api_key="proxy-test-key",
+        )
+
+        self.assertEqual(
+            {"thinking": {"type": "disabled"}},
+            kwargs["extra_body"],
+        )
+
+    def test_non_thinking_model_behind_custom_proxy_omits_extra_body(self):
+        """Ensures non-thinking models on generic endpoints do not get extra_body."""
+        kwargs = build_chat_openai_kwargs(
+            model_name="gpt-4o-mini",
+            base_url="https://proxy.example.com/v1",
+            api_key="proxy-test-key",
+        )
+
+        self.assertNotIn("extra_body", kwargs)
+
     def test_processing_error_is_reported_after_a_batch(self):
         """Catches swallowing authentication failures and publishing fallback summaries."""
         with self.assertRaisesRegex(RuntimeError, r"2 paper\(s\) failed"):
