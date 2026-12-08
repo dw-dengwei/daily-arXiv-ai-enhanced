@@ -1,0 +1,93 @@
+name: Update Paper Heat (HF + GitHub)
+
+on:
+  schedule:
+    # Twice daily (02:00 UTC and 14:00 UTC)
+    - cron: "0 2,14 * * *"
+  workflow_run:
+    workflows: ["arXiv-daily-ai-enhanced"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      window_days:
+        description: "Rolling tracking window in days"
+        required: false
+        default: "14"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-paper-heat
+  cancel-in-progress: false
+
+jobs:
+  update-heat:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code (main)
+        uses: actions/checkout@v4
+        with:
+          path: code
+
+      - name: Checkout data branch
+        id: checkout_data
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: data
+          path: data_branch
+          fetch-depth: 1
+
+      - name: Setup Python
+        if: steps.checkout_data.outcome == 'success'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run 14-day rolling heat update
+        if: steps.checkout_data.outcome == 'success'
+        working-directory: code
+        env:
+          GITHUB_TOKEN: ${{ secrets.TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          LANGUAGE: ${{ vars.LANGUAGE || 'Chinese' }}
+          WINDOW_DAYS: ${{ github.event.inputs.window_days || '14' }}
+        run: |
+          python3 -m heat_tracker.update_heat \
+            --data-dir ../data_branch/data \
+            --heat-dir ../data_branch/heat \
+            --window-days "${WINDOW_DAYS}" \
+            --language "${LANGUAGE}"
+
+      - name: Commit and push heat data to data branch
+        if: steps.checkout_data.outcome == 'success'
+        working-directory: data_branch
+        run: |
+          git config user.email "${{ vars.EMAIL || 'github-actions[bot]@users.noreply.github.com' }}"
+          git config user.name "${{ vars.NAME || 'github-actions[bot]' }}"
+
+          git add heat/
+          if git diff --staged --quiet; then
+            echo "No heat data changes to commit."
+            exit 0
+          fi
+
+          today=$(date -u "+%Y-%m-%d %H:%M UTC")
+          git commit -m "heat: update 14d paper heat (${today})"
+
+          git config pull.rebase true
+          for i in 1 2 3; do
+            echo "Push attempt $i..."
+            if git push origin data; then
+              echo "Heat data pushed successfully."
+              break
+            fi
+            git pull origin data --no-edit || true
+            if [ "$i" -eq 3 ]; then
+              echo "Failed to push heat data after 3 attempts."
+              exit 1
+            fi
+          done

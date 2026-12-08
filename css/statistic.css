@@ -641,11 +641,11 @@ input:checked + .toggle-slider:before {
     align-items: flex-start;
 }
 
-.header-content {
+.sidebar-header .header-content {
     flex: 1;
 }
 
-.header-content h3 {
+.sidebar-header .header-content h3 {
     margin: 0;
     color: #333;
     font-size: 18px;
@@ -703,7 +703,7 @@ input:checked + .toggle-slider:before {
     top: -10px;
     width: 25px;
     height: 25px;
-    background: #6c5ce7;
+    background: var(--primary-color);
     color: white;
     border-radius: 50%;
     display: flex;
@@ -724,7 +724,7 @@ input:checked + .toggle-slider:before {
 }
 
 .paper-title:hover {
-    color: #6c5ce7;
+    color: var(--primary-color);
 }
 
 .paper-authors {
@@ -753,7 +753,7 @@ input:checked + .toggle-slider:before {
     margin-top: 12px;
     background: #f8f9fa;
     border-radius: 6px;
-    border-left: 3px solid #6c5ce7;
+    border-left: 3px solid var(--primary-color);
 }
 
 /* Make keyword items clickable */

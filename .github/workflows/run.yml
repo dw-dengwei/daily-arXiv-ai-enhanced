@@ -110,7 +110,7 @@ jobs:
         export LANGUAGE="${{ vars.LANGUAGE }}"
         export MODEL_NAME="${{ vars.MODEL_NAME }}"
         
-        python enhance.py --data ../data/${today}.jsonl
+        python enhance.py --data ../data/${today}.jsonl --max_workers 8
         
         # 检查AI处理是否成功 / Check if AI processing was successful
         if [ $? -ne 0 ]; then
@@ -246,7 +246,7 @@ jobs:
         # 添加其他可能的代码变更，但排除 data/ 目录和 assets/file-list.txt
         # Add other possible code changes, but exclude data/ directory and assets/file-list.txt
         git add -A
-        git reset -- data/* assets/file-list.txt 2>/dev/null || true
+        git reset -- data/* heat/* assets/file-list.txt 2>/dev/null || true
         
         # 检查是否有代码变更需要提交 / Check if there are code changes to commit
         if git diff --staged --quiet; then

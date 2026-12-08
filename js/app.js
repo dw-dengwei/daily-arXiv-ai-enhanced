@@ -6,6 +6,12 @@ let urlCategoryParam = null; // 从URL参数中获取的category
 let urlJsonParam = null; // 从URL参数中获取的json（API模式）
 let urlAuthorParam = null; // 从URL参数中获取的author
 let urlKeywordsParam = null; // 从URL参数中获取的keywords
+let urlSortParam = null; // 从URL参数中获取的sort（heat/rising/smart/default）
+let urlMinHeatParam = null; // 从URL参数中获取的min_heat
+let urlTopKParam = null; // 从URL参数中获取的top_k
+let urlDaysParam = null; // 从URL参数中获取的days（近N天热榜API）
+let currentSortMode = localStorage.getItem('preferredSortMode') || 'smart';
+let heatByDateCache = {}; // date -> { paperId: heatObj }
 let paperData = {};
 let flatpickrInstance = null;
 let isRangeMode = false;
@@ -239,17 +245,51 @@ function getUrlKeywords() {
   return keywords ? decodeURIComponent(keywords).split(',').map(k => k.trim()).filter(k => k) : null;
 }
 
+function getUrlSort() {
+  const params = new URLSearchParams(window.location.search);
+  const s = params.get('sort');
+  return s ? decodeURIComponent(s).trim().toLowerCase() : null;
+}
+
+function getUrlNumberParam(name) {
+  const params = new URLSearchParams(window.location.search);
+  const v = params.get(name);
+  if (v === null || v === '') return null;
+  const num = Number(v);
+  return Number.isFinite(num) ? num : null;
+}
+
+function syncSortControlsUI() {
+  document.querySelectorAll('.sort-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.sort === currentSortMode);
+  });
+}
+
 // 检查是否以JSON模式运行
 function isJsonMode() {
-  return getUrlCategory() !== null || getJsonParam() !== null || getUrlAuthor() !== null || getUrlKeywords() !== null;
+  return (
+    getUrlCategory() !== null ||
+    getJsonParam() !== null ||
+    getUrlAuthor() !== null ||
+    getUrlKeywords() !== null ||
+    getUrlSort() !== null ||
+    getUrlNumberParam('min_heat') !== null ||
+    getUrlNumberParam('top_k') !== null ||
+    getUrlNumberParam('days') !== null
+  );
 }
 
 // 输出JSON格式的论文数据
-function outputJsonData(papers, category) {
+function outputJsonData(papers, category, extraMeta = {}) {
   const jsonData = {
     category: category,
     author: urlAuthorParam || null,
     keywords: urlKeywordsParam || null,
+    sort: urlSortParam || null,
+    min_heat: urlMinHeatParam,
+    top_k: urlTopKParam,
+    days: urlDaysParam,
+    ...extraMeta,
     count: papers.length,
     papers: papers.map(p => ({
       id: p.id,
@@ -259,7 +299,21 @@ function outputJsonData(papers, category) {
       summary: p.summary,
       date: p.date,
       url: p.url,
-      reason: p.matchReason
+      reason: p.matchReason || null,
+      heat: p.heat ? {
+        score: p.heat.score,
+        community: p.heat.community,
+        velocity: p.heat.velocity,
+        promo: p.heat.promo,
+        stars: p.heat.stars,
+        forks: p.heat.forks,
+        hf_upvotes: p.heat.hf_upvotes,
+        hf_asset_likes: p.heat.hf_asset_likes,
+        delta_stars: p.heat.delta_stars,
+        delta_hf: p.heat.delta_hf,
+        category_percentile: p.heat.category_percentile || 0
+      } : { score: 0 },
+      links: p.heatLinks || null
     }))
   };
 
@@ -269,6 +323,306 @@ function outputJsonData(papers, category) {
 
   // 设置JSON内容
   document.body.textContent = JSON.stringify(jsonData, null, 2);
+}
+
+async function fetchHeatForDate(date) {
+  if (heatByDateCache[date]) {
+    return heatByDateCache[date];
+  }
+  try {
+    const resp = await DATA_CONFIG.fetchData(`heat/by-date/${date}.json`);
+    if (!resp.ok) {
+      heatByDateCache[date] = {};
+      return {};
+    }
+    const json = await resp.json();
+    const map = (json && json.papers) ? json.papers : {};
+    heatByDateCache[date] = map;
+    return map;
+  } catch (err) {
+    heatByDateCache[date] = {};
+    return {};
+  }
+}
+
+function normalizeHeatObject(rawHeat, fallbackStars = 0) {
+  if (!rawHeat) {
+    return {
+      tracked: false,
+      score: 0,
+      community: 0,
+      velocity: 0,
+      promo: 0,
+      resonance: 0,
+      stars: fallbackStars || 0,
+      forks: 0,
+      hf_upvotes: 0,
+      hf_comments: 0,
+      hf_asset_likes: 0,
+      delta_stars: 0,
+      delta_hf: 0,
+      delta_score: 0,
+      category_percentile: 0,
+      hf_daily: false,
+      history: []
+    };
+  }
+  return {
+    tracked: true,
+    score: Number(rawHeat.score || 0),
+    community: Number(rawHeat.community || 0),
+    velocity: Number(rawHeat.velocity || 0),
+    promo: Number(rawHeat.promo || 0),
+    resonance: Number(rawHeat.resonance || 0),
+    stars: Number(rawHeat.stars || fallbackStars || 0),
+    forks: Number(rawHeat.forks || 0),
+    hf_upvotes: Number(rawHeat.hf_upvotes || 0),
+    hf_comments: Number(rawHeat.hf_comments || 0),
+    hf_asset_likes: Number(rawHeat.hf_asset_likes || 0),
+    delta_stars: Number(rawHeat.delta_stars || 0),
+    delta_hf: Number(rawHeat.delta_hf || 0),
+    delta_score: Number(rawHeat.delta_score || 0),
+    category_percentile: Number(rawHeat.category_percentile || 0),
+    hf_daily: Boolean(rawHeat.hf_daily),
+    history: Array.isArray(rawHeat.history) ? rawHeat.history : []
+  };
+}
+
+function getHeatTierClass(score, tracked) {
+  if (!tracked || score <= 0) return 'heat-none';
+  if (score >= 50) return 'heat-blazing';
+  if (score >= 25) return 'heat-hot';
+  if (score >= 10) return 'heat-warm';
+  return 'heat-mild';
+}
+
+function formatCompactNum(n) {
+  const num = Number(n || 0);
+  if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(num);
+}
+
+function sortPapersByMode(papers, mode) {
+  const list = [...papers];
+  if (mode === 'heat') {
+    list.sort((a, b) => {
+      const sa = a.heat ? a.heat.score : 0;
+      const sb = b.heat ? b.heat.score : 0;
+      if (sb !== sa) return sb - sa;
+      const sta = a.heat ? a.heat.stars : 0;
+      const stb = b.heat ? b.heat.stars : 0;
+      if (stb !== sta) return stb - sta;
+      return (b.heat ? b.heat.hf_upvotes : 0) - (a.heat ? a.heat.hf_upvotes : 0);
+    });
+  } else if (mode === 'rising') {
+    list.sort((a, b) => {
+      const va = a.heat ? a.heat.velocity : 0;
+      const vb = b.heat ? b.heat.velocity : 0;
+      if (vb !== va) return vb - va;
+      const da = a.heat ? (a.heat.delta_stars + a.heat.delta_hf) : 0;
+      const db = b.heat ? (b.heat.delta_stars + b.heat.delta_hf) : 0;
+      if (db !== da) return db - da;
+      return (b.heat ? b.heat.score : 0) - (a.heat ? a.heat.score : 0);
+    });
+  } else if (mode === 'smart') {
+    list.sort((a, b) => {
+      if (a.isMatched && !b.isMatched) return -1;
+      if (!a.isMatched && b.isMatched) return 1;
+      const sa = a.heat ? a.heat.score : 0;
+      const sb = b.heat ? b.heat.score : 0;
+      if (sb !== sa) return sb - sa;
+      return (b.heat ? b.heat.velocity : 0) - (a.heat ? a.heat.velocity : 0);
+    });
+  } else {
+    list.sort((a, b) => {
+      if (a.isMatched && !b.isMatched) return -1;
+      if (!a.isMatched && b.isMatched) return 1;
+      return 0;
+    });
+  }
+  return list;
+}
+
+function applyJsonApiPipeline(rawPapers, targetCategory) {
+  let papers = [...rawPapers];
+  if (urlKeywordsParam || urlAuthorParam) {
+    papers = matchPapersByKeywordsOrAuthor(papers, urlKeywordsParam, urlAuthorParam).filter(p => p.isMatched);
+  }
+  if (urlMinHeatParam !== null) {
+    papers = papers.filter(p => (p.heat ? p.heat.score : 0) >= urlMinHeatParam);
+  }
+  if (urlSortParam) {
+    papers = sortPapersByMode(papers, urlSortParam);
+  }
+  if (urlTopKParam !== null && urlTopKParam > 0) {
+    papers = papers.slice(0, urlTopKParam);
+  }
+  outputJsonData(papers, targetCategory);
+}
+
+async function handleMultiDayHeatJsonApi(days) {
+  const targetCategory = urlCategoryParam || urlJsonParam || 'all';
+  try {
+    const resp = await DATA_CONFIG.fetchData('heat/latest.json');
+    if (!resp.ok) {
+      // Gracefully fall back to latest single-day dataset if heat/latest.json is not yet generated
+      await fetchAvailableDates();
+      if (availableDates.length > 0) {
+        await loadPapersByDate(availableDates[0]);
+      } else {
+        outputJsonData([], targetCategory, { error: 'No paper data available' });
+      }
+      return;
+    }
+    const latest = await resp.json();
+    const dates = latest.dates || [];
+    const anchor = latest.today || (dates.length ? dates[dates.length - 1] : new Date().toISOString().slice(0, 10));
+    const cutoffDate = new Date(anchor + 'T00:00:00Z');
+    cutoffDate.setUTCDate(cutoffDate.getUTCDate() - Math.max(1, days) + 1);
+    const cutoffIso = cutoffDate.toISOString().slice(0, 10);
+
+    let papers = (latest.papers || [])
+      .filter(p => p.date >= cutoffIso)
+      .filter(p => targetCategory === 'all' || (p.categories && p.categories.includes(targetCategory)))
+      .map(p => ({
+        id: p.id,
+        title: p.title,
+        authors: Array.isArray(p.authors) ? p.authors.join(', ') : (p.authors || ''),
+        category: p.categories || [],
+        summary: p.tldr || '',
+        date: p.date,
+        url: p.abs || `https://arxiv.org/abs/${p.id}`,
+        heat: normalizeHeatObject(p.heat),
+        heatLinks: p.links || null,
+        isMatched: false,
+        matchReason: null
+      }));
+
+    if (urlKeywordsParam || urlAuthorParam) {
+      papers = matchPapersByKeywordsOrAuthor(papers, urlKeywordsParam, urlAuthorParam).filter(p => p.isMatched);
+    }
+    if (urlMinHeatParam !== null) {
+      papers = papers.filter(p => (p.heat ? p.heat.score : 0) >= urlMinHeatParam);
+    }
+    papers = sortPapersByMode(papers, urlSortParam || 'heat');
+    if (urlTopKParam !== null && urlTopKParam > 0) {
+      papers = papers.slice(0, urlTopKParam);
+    }
+    outputJsonData(papers, targetCategory, { updated_at: latest.updated_at || null });
+  } catch (err) {
+    outputJsonData([], targetCategory, { error: err.message });
+  }
+}
+
+const ICON_FLAME = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.5 0.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67z"/></svg>';
+const ICON_GH = '<svg viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+const ICON_EXT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+
+function buildCardHeatBadge(paper) {
+  const h = paper.heat || normalizeHeatObject(null);
+  const tierClass = getHeatTierClass(h.score, h.tracked);
+  const scoreTitle = h.tracked
+    ? `Heat ${h.score.toFixed(1)} = Community ${h.community} + Velocity ${h.velocity} + Promo ${h.promo}` +
+      (h.category_percentile ? ` | Top ${Math.max(1, 101 - h.category_percentile)}% in category` : '')
+    : 'No tracked GitHub / Hugging Face / Project Page links yet';
+
+  if (h.tracked && h.score > 0) {
+    return `<span class="heat-badge ${tierClass}" title="${scoreTitle}">${ICON_FLAME}<span>${h.score.toFixed(1)}</span></span>`;
+  }
+  return `<span class="heat-badge heat-none" title="${scoreTitle}">0.0</span>`;
+}
+
+function buildCardSignalsHtml(paper) {
+  const h = paper.heat || normalizeHeatObject(null);
+  const links = paper.heatLinks || {};
+  const chips = [];
+
+  const codeUrl = (links.code_repos && links.code_repos[0]) || paper.code_url || '';
+  if (h.stars > 0 || codeUrl) {
+    const starText = h.stars > 0 ? formatCompactNum(h.stars) : 'Code';
+    const deltaHtml = h.delta_stars > 0 ? `<span class="heat-delta">+${formatCompactNum(h.delta_stars)}</span>` : '';
+    if (codeUrl) {
+      chips.push(`<a href="${codeUrl}" target="_blank" rel="noopener" class="heat-chip heat-chip-gh" title="GitHub Repository" onclick="event.stopPropagation()">${ICON_GH}<span>${starText}</span>${deltaHtml}</a>`);
+    } else {
+      chips.push(`<span class="heat-chip heat-chip-gh" title="GitHub Stars">${ICON_GH}<span>${starText}</span>${deltaHtml}</span>`);
+    }
+  }
+
+  const hfTotal = h.hf_upvotes + h.hf_asset_likes;
+  const hfUrl = links.hf_paper || (links.hf_assets && links.hf_assets[0] && links.hf_assets[0].url) || '';
+  if (hfTotal > 0 || hfUrl) {
+    const hfText = hfTotal > 0 ? `HF ${formatCompactNum(hfTotal)}` : 'HF';
+    const hfDeltaHtml = h.delta_hf > 0 ? `<span class="heat-delta">+${formatCompactNum(h.delta_hf)}</span>` : '';
+    if (hfUrl) {
+      chips.push(`<a href="${hfUrl}" target="_blank" rel="noopener" class="heat-chip heat-chip-hf" title="Hugging Face" onclick="event.stopPropagation()"><span>${hfText}</span>${hfDeltaHtml}</a>`);
+    } else {
+      chips.push(`<span class="heat-chip heat-chip-hf" title="Hugging Face Signals"><span>${hfText}</span>${hfDeltaHtml}</span>`);
+    }
+  }
+
+  if (links.project_pages && links.project_pages.length > 0) {
+    chips.push(`<a href="${links.project_pages[0]}" target="_blank" rel="noopener" class="heat-chip heat-chip-page" title="Project Page" onclick="event.stopPropagation()">${ICON_EXT}<span>Page</span></a>`);
+  }
+
+  if (links.venue_hints && links.venue_hints.length > 0) {
+    chips.push(`<span class="heat-chip heat-chip-venue" title="Venue">${links.venue_hints[0]}</span>`);
+  }
+
+  return chips.join('');
+}
+
+function buildModalHeatPanel(paper) {
+  const h = paper.heat;
+  if (!h || !h.tracked) return '';
+  const links = paper.heatLinks || {};
+  const tierClass = getHeatTierClass(h.score, true);
+  const topPct = h.category_percentile ? Math.max(1, 101 - h.category_percentile) : null;
+
+  const linkBtns = [];
+  (links.code_repos || []).forEach((u, i) => {
+    const shortName = u.replace(/^https?:\/\/github\.com\//i, '');
+    linkBtns.push(`<a href="${u}" target="_blank" rel="noopener" class="archived-link-btn">${ICON_GH}<span>${shortName}</span></a>`);
+  });
+  if (links.hf_paper) {
+    linkBtns.push(`<a href="${links.hf_paper}" target="_blank" rel="noopener" class="archived-link-btn archived-link-hf"><span>HF Paper · ${h.hf_upvotes}↑</span></a>`);
+  }
+  (links.hf_assets || []).forEach(a => {
+    linkBtns.push(`<a href="${a.url}" target="_blank" rel="noopener" class="archived-link-btn archived-link-hf"><span>HF ${a.type}: ${a.id}</span></a>`);
+  });
+  (links.project_pages || []).forEach((u, i) => {
+    linkBtns.push(`<a href="${u}" target="_blank" rel="noopener" class="archived-link-btn">${ICON_EXT}<span>Project Page${i > 0 ? ' #' + (i + 1) : ''}</span></a>`);
+  });
+
+  return `
+    <div class="modal-heat-panel">
+      <div class="modal-heat-header">
+        <div class="modal-heat-title">
+          <span class="heat-badge ${tierClass}">${ICON_FLAME}<span>Heat ${h.score.toFixed(1)} / 100</span></span>
+          ${topPct ? `<span class="modal-heat-rank">Top ${topPct}% in ${Array.isArray(paper.category) ? paper.category[0] : paper.category}</span>` : ''}
+          ${h.hf_daily ? '<span class="heat-chip heat-chip-hf">HF Daily</span>' : ''}
+        </div>
+        <div class="modal-heat-raw">
+          <span>GH ${formatCompactNum(h.stars)} stars · ${formatCompactNum(h.forks)} forks</span>
+          <span>HF ${formatCompactNum(h.hf_upvotes)} upvotes · ${formatCompactNum(h.hf_asset_likes)} likes</span>
+        </div>
+      </div>
+      <div class="modal-heat-bars">
+        <div class="heat-meter">
+          <span class="heat-meter-label"><span>Community</span><strong>${h.community.toFixed(1)} / 65</strong></span>
+          <div class="heat-meter-track"><div class="heat-meter-fill fill-community" style="width:${Math.min(100, (h.community / 65) * 100).toFixed(1)}%"></div></div>
+        </div>
+        <div class="heat-meter">
+          <span class="heat-meter-label"><span>Velocity</span><strong>${h.velocity.toFixed(1)} / 25</strong></span>
+          <div class="heat-meter-track"><div class="heat-meter-fill fill-velocity" style="width:${Math.min(100, (h.velocity / 25) * 100).toFixed(1)}%"></div></div>
+        </div>
+        <div class="heat-meter">
+          <span class="heat-meter-label"><span>Openness</span><strong>${h.promo.toFixed(1)} / 10</strong></span>
+          <div class="heat-meter-track"><div class="heat-meter-fill fill-promo" style="width:${Math.min(100, (h.promo / 10) * 100).toFixed(1)}%"></div></div>
+        </div>
+      </div>
+      ${linkBtns.length > 0 ? `<div class="modal-archived-links">${linkBtns.join('')}</div>` : ''}
+    </div>
+  `;
 }
 
 // 根据category获取论文（复用现有逻辑）
@@ -368,42 +722,54 @@ function matchPapersByKeywordsOrAuthor(papers, keywords, author) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  initEventListeners();
-
-  fetchGitHubStats();
-
-  // 加载用户关键词
-  loadUserKeywords();
-
-  // 加载用户作者
-  loadUserAuthors();
-
-  // 解析URL中的category、json、author和keywords参数
+  // 先解析URL中的API/筛选参数，JSON模式下跳过不必要的UI与GitHub统计请求
   urlCategoryParam = getUrlCategory();
   urlJsonParam = getJsonParam();
   urlAuthorParam = getUrlAuthor();
   urlKeywordsParam = getUrlKeywords();
+  urlSortParam = getUrlSort();
+  urlMinHeatParam = getUrlNumberParam('min_heat');
+  urlTopKParam = getUrlNumberParam('top_k');
+  urlDaysParam = getUrlNumberParam('days');
+
+  const jsonMode = isJsonMode();
+
+  if (!jsonMode) {
+    initEventListeners();
+    fetchGitHubStats();
+    loadUserKeywords();
+    loadUserAuthors();
+    syncSortControlsUI();
+  }
+
+  // 如果URL指定了days参数（SKILL多日热榜拉取模式），直接走 heat/latest.json
+  if (urlDaysParam !== null && urlDaysParam > 0) {
+    handleMultiDayHeatJsonApi(urlDaysParam);
+    return;
+  }
 
   fetchAvailableDates().then(() => {
     if (availableDates.length > 0) {
       loadPapersByDate(availableDates[0]);
+    } else if (jsonMode) {
+      outputJsonData([], urlCategoryParam || urlJsonParam || 'all', { error: 'No available dates found' });
     }
   });
 });
 
 async function fetchGitHubStats() {
+  const starEl = document.getElementById('starCount');
+  const forkEl = document.getElementById('forkCount');
+  if (!starEl && !forkEl) return;
   try {
     const response = await fetch('https://api.github.com/repos/dw-dengwei/daily-arXiv-ai-enhanced');
     const data = await response.json();
-    const starCount = data.stargazers_count;
-    const forkCount = data.forks_count;
-    
-    document.getElementById('starCount').textContent = starCount;
-    document.getElementById('forkCount').textContent = forkCount;
+    if (starEl) starEl.textContent = data.stargazers_count ?? '?';
+    if (forkEl) forkEl.textContent = data.forks_count ?? '?';
   } catch (error) {
     console.error('获取GitHub统计数据失败:', error);
-    document.getElementById('starCount').textContent = '?';
-    document.getElementById('forkCount').textContent = '?';
+    if (starEl) starEl.textContent = '?';
+    if (forkEl) forkEl.textContent = '?';
   }
 }
 
@@ -546,6 +912,20 @@ function initEventListeners() {
     button.addEventListener('click', () => {
       const category = button.dataset.category;
       filterByCategory(category);
+    });
+  });
+
+  // 排序切换按钮
+  const sortButtons = document.querySelectorAll('.sort-pill');
+  sortButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.sort;
+      if (mode && mode !== currentSortMode) {
+        currentSortMode = mode;
+        localStorage.setItem('preferredSortMode', mode);
+        syncSortControlsUI();
+        renderPapers();
+      }
     });
   });
 
@@ -697,9 +1077,8 @@ function selectLanguageForDate(date, preferredLanguage = null) {
 
 async function fetchAvailableDates() {
   try {
-    // 从 data 分支获取文件列表
-    const fileListUrl = DATA_CONFIG.getDataUrl('assets/file-list.txt');
-    const response = await fetch(fileListUrl);
+    // 从 data 分支（或本地预览目录）获取文件列表
+    const response = await DATA_CONFIG.fetchData('assets/file-list.txt');
     if (!response.ok) {
       console.error('Error fetching file list:', response.status);
       return [];
@@ -739,7 +1118,13 @@ async function fetchAvailableDates() {
 }
 
 function initDatePicker() {
+  if (isJsonMode() || typeof flatpickr === 'undefined') {
+    return;
+  }
   const datepickerInput = document.getElementById('datepicker');
+  if (!datepickerInput) {
+    return;
+  }
   
   if (flatpickrInstance) {
     flatpickrInstance.destroy();
@@ -807,10 +1192,14 @@ function toggleRangeMode() {
 
 async function loadPapersByDate(date) {
   currentDate = date;
-  document.getElementById('currentDate').textContent = formatDate(date);
+  const jsonMode = isJsonMode();
+  const currentDateEl = document.getElementById('currentDate');
+  if (currentDateEl && !jsonMode) {
+    currentDateEl.textContent = formatDate(date);
+  }
   
   // 更新日期选择器中的选中日期
-  if (flatpickrInstance) {
+  if (flatpickrInstance && !jsonMode) {
     flatpickrInstance.setDate(date, false);
   }
   
@@ -818,26 +1207,36 @@ async function loadPapersByDate(date) {
   // 而是保持当前选择状态
   
   const container = document.getElementById('paperContainer');
-  container.innerHTML = `
-    <div class="loading-container">
-      <div class="loading-spinner"></div>
-      <p>Loading paper...</p>
-    </div>
-  `;
+  if (container && !jsonMode) {
+    container.innerHTML = `
+      <div class="loading-container">
+        <div class="loading-spinner"></div>
+        <p>Loading paper...</p>
+      </div>
+    `;
+  }
   
   try {
     const selectedLanguage = selectLanguageForDate(date);
-    // 从 data 分支获取数据文件
-    const dataUrl = DATA_CONFIG.getDataUrl(`data/${date}_AI_enhanced_${selectedLanguage}.jsonl`);
-    const response = await fetch(dataUrl);
+    // 并行拉取论文 JSONL 与该日热度数据（热度文件不存在时静默降级）
+    const [response, heatMap] = await Promise.all([
+      DATA_CONFIG.fetchData(`data/${date}_AI_enhanced_${selectedLanguage}.jsonl`),
+      fetchHeatForDate(date)
+    ]);
     // 如果文件不存在（例如返回 404），在论文展示区域提示没有论文
     if (!response.ok) {
+      if (jsonMode) {
+        outputJsonData([], urlCategoryParam || urlJsonParam || 'all', { error: `HTTP ${response.status}` });
+        return;
+      }
       if (response.status === 404) {
-        container.innerHTML = `
-          <div class="loading-container">
-            <p>No papers found for this date.</p>
-          </div>
-        `;
+        if (container) {
+          container.innerHTML = `
+            <div class="loading-container">
+              <p>No papers found for this date.</p>
+            </div>
+          `;
+        }
         paperData = {};
         renderCategoryFilter({ sortedCategories: [], categoryCounts: {} });
         return;
@@ -847,54 +1246,55 @@ async function loadPapersByDate(date) {
     const text = await response.text();
     // 空文件也提示没有论文
     if (!text || text.trim() === '') {
-      container.innerHTML = `
-        <div class="loading-container">
-          <p>No papers found for this date.</p>
-        </div>
-      `;
+      if (jsonMode) {
+        outputJsonData([], urlCategoryParam || urlJsonParam || 'all');
+        return;
+      }
+      if (container) {
+        container.innerHTML = `
+          <div class="loading-container">
+            <p>No papers found for this date.</p>
+          </div>
+        `;
+      }
       paperData = {};
       renderCategoryFilter({ sortedCategories: [], categoryCounts: {} });
       return;
     }
     
-    paperData = parseJsonlData(text, date);
+    paperData = parseJsonlData(text, date, heatMap);
+
+    // 如果URL中有API参数，直接返回JSON
+    if (jsonMode) {
+      const targetCategory = urlCategoryParam || urlJsonParam || 'all';
+      const papers = getPapersByCategory(paperData, targetCategory);
+      applyJsonApiPipeline(papers, targetCategory);
+      return;
+    }
 
     const categories = getAllCategories(paperData);
 
     renderCategoryFilter(categories);
 
-    // 如果URL中有category、json、author或keywords参数，直接返回JSON
-    const hasJsonParams = urlCategoryParam !== null || urlJsonParam !== null || urlAuthorParam !== null || urlKeywordsParam !== null;
-    if (hasJsonParams) {
-      // 获取基础论文列表（按category或all）
-      const targetCategory = urlCategoryParam || urlJsonParam || 'all';
-      let papers = getPapersByCategory(paperData, targetCategory);
-
-      // 应用keywords和author匹配（"或"关系）
-      if (urlKeywordsParam || urlAuthorParam) {
-        papers = matchPapersByKeywordsOrAuthor(papers, urlKeywordsParam, urlAuthorParam);
-      }
-
-      // JSON模式：只返回匹配的论文
-      papers = papers.filter(p => p.isMatched);
-
-      outputJsonData(papers, targetCategory);
-      return;
-    }
-
     renderPapers();
   } catch (error) {
     console.error('加载论文数据失败:', error);
-    container.innerHTML = `
-      <div class="loading-container">
-        <p>Loading data fails. Please retry.</p>
-        <p>Error messages: ${error.message}</p>
-      </div>
-    `;
+    if (jsonMode) {
+      outputJsonData([], urlCategoryParam || urlJsonParam || 'all', { error: error.message });
+      return;
+    }
+    if (container) {
+      container.innerHTML = `
+        <div class="loading-container">
+          <p>Loading data fails. Please retry.</p>
+          <p>Error messages: ${error.message}</p>
+        </div>
+      `;
+    }
   }
 }
 
-function parseJsonlData(jsonlText, date) {
+function parseJsonlData(jsonlText, date, heatMap = {}) {
   const result = {};
   
   const lines = jsonlText.trim().split('\n');
@@ -916,6 +1316,10 @@ function parseJsonlData(jsonlText, date) {
       }
       
       const summary = paper.AI && paper.AI.tldr ? paper.AI.tldr : paper.summary;
+      const rawHeat = heatMap && paper.id ? heatMap[paper.id] : null;
+      const heatObj = normalizeHeatObject(rawHeat, paper.code_stars || 0);
+      const heatLinks = rawHeat && rawHeat.links ? rawHeat.links : null;
+      const resolvedCodeUrl = paper.code_url || (heatLinks && heatLinks.code_repos && heatLinks.code_repos[0]) || '';
       
       result[primaryCategory].push({
         title: paper.title,
@@ -930,9 +1334,11 @@ function parseJsonlData(jsonlText, date) {
         method: paper.AI && paper.AI.method ? paper.AI.method : '',
         result: paper.AI && paper.AI.result ? paper.AI.result : '',
         conclusion: paper.AI && paper.AI.conclusion ? paper.AI.conclusion : '',
-        code_url: paper.code_url || '',
-        code_stars: paper.code_stars || 0,
-        code_last_update: paper.code_last_update || ''
+        code_url: resolvedCodeUrl,
+        code_stars: heatObj.stars || paper.code_stars || 0,
+        code_last_update: paper.code_last_update || '',
+        heat: heatObj,
+        heatLinks: heatLinks
       });
     } catch (error) {
       console.error('解析JSON行失败:', error, line);
@@ -1120,42 +1526,9 @@ function renderPapers() {
     p.matchReason = undefined;
   });
 
-  // 文本搜索优先：当存在非空文本时，像关键词/作者一样只排序不隐藏
+  // 文本搜索优先：标记匹配状态
   if (textSearchQuery && textSearchQuery.trim().length > 0) {
     const q = textSearchQuery.toLowerCase();
-
-    // 排序：匹配的排前
-    filteredPapers.sort((a, b) => {
-      const hayA = [
-        a.title,
-        a.authors,
-        Array.isArray(a.category) ? a.category.join(', ') : a.category,
-        a.summary,
-        a.details || '',
-        a.motivation || '',
-        a.method || '',
-        a.result || '',
-        a.conclusion || ''
-      ].join(' ').toLowerCase();
-      const hayB = [
-        b.title,
-        b.authors,
-        Array.isArray(b.category) ? b.category.join(', ') : b.category,
-        b.summary,
-        b.details || '',
-        b.motivation || '',
-        b.method || '',
-        b.result || '',
-        b.conclusion || ''
-      ].join(' ').toLowerCase();
-      const am = hayA.includes(q);
-      const bm = hayB.includes(q);
-      if (am && !bm) return -1;
-      if (!am && bm) return 1;
-      return 0;
-    });
-
-    // 标记匹配项，用于卡片样式与提示
     filteredPapers.forEach(p => {
       const hay = [
         p.title,
@@ -1172,126 +1545,8 @@ function renderPapers() {
       p.isMatched = matched;
       p.matchReason = matched ? [`文本: ${textSearchQuery}`] : undefined;
     });
-  } else {
-    // 关键词和作者匹配，但不过滤，只排序
-    if (activeKeywords.length > 0 || activeAuthors.length > 0) {
-      // 对论文进行排序，将匹配的论文放在前面
-      filteredPapers.sort((a, b) => {
-        const aMatchesKeyword = activeKeywords.length > 0 ? 
-          activeKeywords.some(keyword => {
-            // 仅在标题和摘要中搜索关键词
-            const searchText = `${a.title} ${a.summary}`.toLowerCase();
-            return searchText.includes(keyword.toLowerCase());
-          }) : false;
-          
-        const aMatchesAuthor = activeAuthors.length > 0 ?
-          activeAuthors.some(author => {
-            // 仅在作者中搜索作者名
-            return a.authors.toLowerCase().includes(author.toLowerCase());
-          }) : false;
-          
-        const bMatchesKeyword = activeKeywords.length > 0 ?
-          activeKeywords.some(keyword => {
-            // 仅在标题和摘要中搜索关键词
-            const searchText = `${b.title} ${b.summary}`.toLowerCase();
-            return searchText.includes(keyword.toLowerCase());
-          }) : false;
-          
-        const bMatchesAuthor = activeAuthors.length > 0 ?
-          activeAuthors.some(author => {
-            // 仅在作者中搜索作者名
-            return b.authors.toLowerCase().includes(author.toLowerCase());
-          }) : false;
-      
-        // a和b的匹配状态（关键词或作者匹配都算）
-        const aMatches = aMatchesKeyword || aMatchesAuthor;
-        const bMatches = bMatchesKeyword || bMatchesAuthor;
-        
-        if (aMatches && !bMatches) return -1;
-        if (!aMatches && bMatches) return 1;
-        return 0;
-      });
-      
-      // 标记匹配的论文
-      filteredPapers.forEach(paper => {
-        const matchesKeyword = activeKeywords.length > 0 ?
-          activeKeywords.some(keyword => {
-            const searchText = `${paper.title} ${paper.summary}`.toLowerCase();
-            return searchText.includes(keyword.toLowerCase());
-          }) : false;
-          
-        const matchesAuthor = activeAuthors.length > 0 ?
-          activeAuthors.some(author => {
-            return paper.authors.toLowerCase().includes(author.toLowerCase());
-          }) : false;
-          
-        // 添加匹配标记（用于后续高亮整个论文卡片）
-        paper.isMatched = matchesKeyword || matchesAuthor;
-        
-        // 添加匹配原因（用于显示匹配提示）
-        if (paper.isMatched) {
-          paper.matchReason = [];
-          if (matchesKeyword) {
-            const matchedKeywords = activeKeywords.filter(keyword => 
-              `${paper.title} ${paper.summary}`.toLowerCase().includes(keyword.toLowerCase())
-            );
-            if (matchedKeywords.length > 0) {
-              paper.matchReason.push(`关键词: ${matchedKeywords.join(', ')}`);
-            }
-          }
-          if (matchesAuthor) {
-            const matchedAuthors = activeAuthors.filter(author => 
-              paper.authors.toLowerCase().includes(author.toLowerCase())
-            );
-            if (matchedAuthors.length > 0) {
-              paper.matchReason.push(`作者: ${matchedAuthors.join(', ')}`);
-            }
-          }
-        }
-      });
-    }
-  }
-  
-  // 关键词和作者匹配，但不过滤，只排序
-  if (activeKeywords.length > 0 || activeAuthors.length > 0) {
-    // 对论文进行排序，将匹配的论文放在前面
-    filteredPapers.sort((a, b) => {
-      const aMatchesKeyword = activeKeywords.length > 0 ? 
-        activeKeywords.some(keyword => {
-          // 仅在标题和摘要中搜索关键词
-          const searchText = `${a.title} ${a.summary}`.toLowerCase();
-          return searchText.includes(keyword.toLowerCase());
-        }) : false;
-        
-      const aMatchesAuthor = activeAuthors.length > 0 ?
-        activeAuthors.some(author => {
-          // 仅在作者中搜索作者名
-          return a.authors.toLowerCase().includes(author.toLowerCase());
-        }) : false;
-        
-      const bMatchesKeyword = activeKeywords.length > 0 ?
-        activeKeywords.some(keyword => {
-          // 仅在标题和摘要中搜索关键词
-          const searchText = `${b.title} ${b.summary}`.toLowerCase();
-          return searchText.includes(keyword.toLowerCase());
-        }) : false;
-        
-      const bMatchesAuthor = activeAuthors.length > 0 ?
-        activeAuthors.some(author => {
-          // 仅在作者中搜索作者名
-          return b.authors.toLowerCase().includes(author.toLowerCase());
-        }) : false;
-      
-      // a和b的匹配状态（关键词或作者匹配都算）
-      const aMatches = aMatchesKeyword || aMatchesAuthor;
-      const bMatches = bMatchesKeyword || bMatchesAuthor;
-      
-      if (aMatches && !bMatches) return -1;
-      if (!aMatches && bMatches) return 1;
-      return 0;
-    });
-    
-    // 标记匹配的论文
+  } else if (activeKeywords.length > 0 || activeAuthors.length > 0) {
+    // 关键词和作者匹配标记
     filteredPapers.forEach(paper => {
       const matchesKeyword = activeKeywords.length > 0 ?
         activeKeywords.some(keyword => {
@@ -1304,10 +1559,7 @@ function renderPapers() {
           return paper.authors.toLowerCase().includes(author.toLowerCase());
         }) : false;
         
-      // 添加匹配标记（用于后续高亮整个论文卡片）
       paper.isMatched = matchesKeyword || matchesAuthor;
-      
-      // 添加匹配原因（用于显示匹配提示）
       if (paper.isMatched) {
         paper.matchReason = [];
         if (matchesKeyword) {
@@ -1329,6 +1581,12 @@ function renderPapers() {
       }
     });
   }
+
+  // 根据当前排序模式统一排序（文本搜索激活时保持匹配置顶）
+  const effectiveSort = (textSearchQuery && textSearchQuery.trim().length > 0 && currentSortMode === 'heat')
+    ? 'smart'
+    : currentSortMode;
+  filteredPapers = sortPapersByMode(filteredPapers, effectiveSort);
   
   // 存储当前过滤后的论文列表，用于箭头键导航
   currentFilteredPapers = [...filteredPapers];
@@ -1353,9 +1611,9 @@ function renderPapers() {
       paperCard.title = `匹配: ${paper.matchReason.join(' | ')}`;
     }
     
-    const categoryTags = paper.allCategories ? 
-      paper.allCategories.map(cat => `<span class="category-tag">${cat}</span>`).join('') : 
-      `<span class="category-tag">${paper.category}</span>`;
+    const catList = Array.isArray(paper.category) ? paper.category : [paper.category];
+    const primaryCatTag = `<span class="category-tag">${catList[0]}</span>` +
+      (catList.length > 1 ? `<span class="category-tag" title="${catList.join(', ')}">+${catList.length - 1}</span>` : '');
     
     // 组合需要高亮的词：关键词 + 文本搜索
     const titleSummaryTerms = [];
@@ -1381,42 +1639,27 @@ function renderPapers() {
     
     // 格式化作者列表（应用截断规则和高亮）
     const formattedAuthors = formatAuthorsForCard(paper.authors, authorTerms);
-    
-    // 构建 GitHub 按钮 HTML
-    // let githubHtml = '';
-    // if (paper.code_url) {
-    //   const stars = paper.code_stars ? `<span class="github-stars">★ ${paper.code_stars}</span>` : '';
-    //   const isHot = paper.code_stars > 100;
-      
-    //   githubHtml = `
-    //     <a href="${paper.code_url}" target="_blank" class="github-link" title="View Code" onclick="event.stopPropagation()">
-    //       <svg height="16" width="16" viewBox="0 0 16 16" fill="currentColor" style="vertical-align: text-bottom; margin-right: 4px;">
-    //         <path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
-    //       </svg>
-    //       Code ${stars}
-    //       ${isHot ? '<span class="hot-icon">🔥</span>' : ''}
-    //     </a>
-    //   `;
-    // }
+    const heatBadgeHtml = buildCardHeatBadge(paper);
+    const signalsHtml = buildCardSignalsHtml(paper);
+    const rankStr = String(index + 1).padStart(2, '0');
+    const rankClass = index === 0 ? 'rank-1' : index === 1 ? 'rank-2' : index === 2 ? 'rank-3' : '';
 
     paperCard.innerHTML = `
-      <div class="paper-card-index">${index + 1}</div>
-      ${paper.isMatched ? '<div class="match-badge" title="匹配您的搜索条件"></div>' : ''}
-      <div class="paper-card-header">
-        <h3 class="paper-card-title">${highlightedTitle}</h3>
-        <p class="paper-card-authors">${formattedAuthors}</p>
-        <div class="paper-card-categories">
-          ${categoryTags}
+      <div class="card-meta-bar">
+        <div class="card-meta-left">
+          <span class="card-rank ${rankClass}">#${rankStr}</span>
+          ${primaryCatTag}
+          <span class="card-date-inline">${paper.date}</span>
+          ${paper.isMatched ? '<span class="match-pill" title="Matched filter">Matched</span>' : ''}
         </div>
+        ${heatBadgeHtml}
       </div>
-      <div class="paper-card-body">
-        <p class="paper-card-summary">${highlightedSummary}</p>
-        <div class="paper-card-footer">
-          <div class="footer-left">
-            <span class="paper-card-date">${formatDate(paper.date)}</span>
-          </div>
-          <span class="paper-card-link">Details</span>
-        </div>
+      <h3 class="paper-card-title">${highlightedTitle}</h3>
+      <p class="paper-card-authors">${formattedAuthors}</p>
+      <p class="paper-card-summary">${highlightedSummary}</p>
+      <div class="paper-card-footer">
+        <div class="card-signals">${signalsHtml}</div>
+        <span class="paper-card-link">Read &rarr;</span>
       </div>
     `;
     
@@ -1499,12 +1742,16 @@ function showPaperDetails(paper, paperIndex) {
   // 添加匹配标记
   const matchedPaperClass = paper.isMatched ? 'matched-paper-details' : '';
   
+  const modalHeatHtml = buildModalHeatPanel(paper);
+
   const modalContent = `
     <div class="paper-details ${matchedPaperClass}">
-      <p><strong>Authors: </strong>${highlightedAuthors}</p>
-      <p><strong>Categories: </strong>${categoryDisplay}</p>
-      <p><strong>Date: </strong>${formatDate(paper.date)}</p>
+      <div class="modal-meta-list">
+        <div><strong>Authors:</strong> ${highlightedAuthors}</div>
+        <div><strong>Categories:</strong> ${Array.isArray(categoryDisplay) ? categoryDisplay.join(', ') : categoryDisplay} · <strong>Date:</strong> ${paper.date} · <strong>ID:</strong> <code>${paper.id}</code></div>
+      </div>
       
+      ${modalHeatHtml}
       
       <h3>TL;DR</h3>
       <p>${highlightedSummary}</p>
@@ -1711,11 +1958,14 @@ async function loadPapersByDateRange(startDate, endDate) {
     
     for (const date of validDatesInRange) {
       const selectedLanguage = selectLanguageForDate(date);
-      // 从 data 分支获取数据文件
-      const dataUrl = DATA_CONFIG.getDataUrl(`data/${date}_AI_enhanced_${selectedLanguage}.jsonl`);
-      const response = await fetch(dataUrl);
+      // 并行获取论文与该日热度数据
+      const [response, heatMap] = await Promise.all([
+        DATA_CONFIG.fetchData(`data/${date}_AI_enhanced_${selectedLanguage}.jsonl`),
+        fetchHeatForDate(date)
+      ]);
+      if (!response.ok) continue;
       const text = await response.text();
-      const dataPapers = parseJsonlData(text, date);
+      const dataPapers = parseJsonlData(text, date, heatMap);
       
       // 合并数据
       Object.keys(dataPapers).forEach(category => {
@@ -1732,22 +1982,11 @@ async function loadPapersByDateRange(startDate, endDate) {
 
     renderCategoryFilter(categories);
 
-    // 如果URL中有category、json、author或keywords参数，直接返回JSON
-    const hasJsonParams = urlCategoryParam !== null || urlJsonParam !== null || urlAuthorParam !== null || urlKeywordsParam !== null;
-    if (hasJsonParams) {
-      // 获取基础论文列表（按category或all）
+    // 如果URL中有API参数，直接返回JSON
+    if (isJsonMode()) {
       const targetCategory = urlCategoryParam || urlJsonParam || 'all';
-      let papers = getPapersByCategory(paperData, targetCategory);
-
-      // 应用keywords和author匹配（"或"关系）
-      if (urlKeywordsParam || urlAuthorParam) {
-        papers = matchPapersByKeywordsOrAuthor(papers, urlKeywordsParam, urlAuthorParam);
-      }
-
-      // JSON模式：只返回匹配的论文
-      papers = papers.filter(p => p.isMatched);
-
-      outputJsonData(papers, targetCategory);
+      const papers = getPapersByCategory(paperData, targetCategory);
+      applyJsonApiPipeline(papers, targetCategory);
       return;
     }
 
