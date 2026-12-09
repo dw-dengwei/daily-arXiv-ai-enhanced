@@ -1196,6 +1196,14 @@ main {
   background: #ffffff;
   color: var(--text-color);
   border: 1px solid var(--border-color);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.archived-link-btn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
 }
 
 .archived-link-btn:hover {

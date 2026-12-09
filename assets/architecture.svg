@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 530" width="1240" height="530" role="img" aria-label="Daily arXiv AI Enhanced Architecture">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF9F6" />
+      <stop offset="100%" stop-color="#F5F3EC" />
+    </linearGradient>
+    <radialGradient id="glowCrimson" cx="82%" cy="15%" r="48%">
+      <stop offset="0%" stop-color="#B91C1C" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#B91C1C" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="15%" cy="88%" r="46%">
+      <stop offset="0%" stop-color="#0F766E" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#0F766E" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#141517" fill-opacity="0.075" />
+    </pattern>
+
+    <filter id="cardShadow" x="-6%" y="-10%" width="112%" height="126%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#141517" flood-opacity="0.055" />
+    </filter>
+    <filter id="heroShadow" x="-8%" y="-12%" width="116%" height="132%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#141517" flood-opacity="0.16" />
+    </filter>
+
+    <marker id="arrGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#9CA3AF" />
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9" />
+    </marker>
+    <marker id="arrCrimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#B91C1C" />
+    </marker>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0F766E" />
+    </marker>
+
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: "SF Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Outer Editorial Canvas -->
+  <rect x="1" y="1" width="1238" height="528" rx="20" fill="url(#bgGrad)" stroke="#E3E0D6" stroke-width="1.5" />
+  <rect x="1" y="1" width="1238" height="528" rx="20" fill="url(#dotGrid)" />
+  <rect x="1" y="1" width="1238" height="528" rx="20" fill="url(#glowCrimson)" />
+  <rect x="1" y="1" width="1238" height="528" rx="20" fill="url(#glowTeal)" />
+
+  <!-- Top Editorial Header Strip -->
+  <circle cx="48" cy="37" r="4.5" fill="#B91C1C" />
+  <text x="62" y="42" fill="#141517" font-size="13" font-weight="800" letter-spacing="1.2" class="sans">ARCHITECTURE · DECOUPLED DUAL-ENGINE PIPELINE</text>
+  <rect x="866" y="22" width="332" height="28" rx="14" fill="#FFFFFF" stroke="#E5E2D9" stroke-width="1" />
+  <text x="1032" y="40" text-anchor="middle" fill="#525660" font-size="11.5" font-weight="600" class="mono">GitHub Actions · DeepSeek + Free Heat APIs</text>
+  <line x1="42" y1="62" x2="1198" y2="62" stroke="#E7E4DC" stroke-width="1" />
+
+  <!-- Column Subheaders -->
+  <text x="169" y="90" text-anchor="middle" fill="#6B7280" font-size="11.5" font-weight="700" letter-spacing="1.4" class="sans">MULTI-SOURCE SIGNALS</text>
+  <text x="620" y="90" text-anchor="middle" fill="#6B7280" font-size="11.5" font-weight="700" letter-spacing="1.4" class="sans">DUAL ENGINE (GITHUB ACTIONS)</text>
+  <text x="1071" y="90" text-anchor="middle" fill="#6B7280" font-size="11.5" font-weight="700" letter-spacing="1.4" class="sans">STATIC SHARDS &amp; INTERFACES</text>
+
+  <!-- ==================== CONNECTORS ==================== -->
+  <!-- Left -> Center -->
+  <g fill="none" stroke-width="2" stroke-linecap="round">
+    <!-- arXiv -> Daily LLM -->
+    <path d="M 298 148 C 362 148, 378 178, 438 178" stroke="#6D28D9" stroke-opacity="0.72" marker-end="url(#arrIndigo)" />
+    <!-- arXiv -> Heat & Archive -->
+    <path d="M 298 158 C 366 158, 372 346, 438 346" stroke="#9CA3AF" stroke-opacity="0.75" stroke-dasharray="5 4" marker-end="url(#arrGray)" />
+    <!-- Project Page -> Heat & Archive -->
+    <path d="M 298 252 C 362 252, 378 364, 438 364" stroke="#0F766E" stroke-opacity="0.75" marker-end="url(#arrTeal)" />
+    <!-- GitHub -> Heat & Archive -->
+    <path d="M 298 356 C 362 356, 378 382, 438 382" stroke="#9CA3AF" stroke-opacity="0.85" marker-end="url(#arrGray)" />
+    <!-- Hugging Face -> Heat & Archive -->
+    <path d="M 298 456 C 366 456, 378 400, 438 400" stroke="#9CA3AF" stroke-opacity="0.85" marker-end="url(#arrGray)" />
+
+    <!-- Center -> Right -->
+    <!-- LLM -> Labs (12-area LLM tags) -->
+    <path d="M 800 172 C 864 172, 876 146, 938 146" stroke="#6D28D9" stroke-opacity="0.72" marker-end="url(#arrIndigo)" />
+    <!-- LLM -> Daily Papers -->
+    <path d="M 800 202 C 864 202, 876 346, 938 346" stroke="#6D28D9" stroke-opacity="0.68" marker-end="url(#arrIndigo)" />
+    <!-- Heat & Archive -> Labs -->
+    <path d="M 800 338 C 864 338, 876 164, 938 164" stroke="#B91C1C" stroke-opacity="0.78" marker-end="url(#arrCrimson)" />
+    <!-- Heat & Archive -> Trending -->
+    <path d="M 800 362 C 862 362, 876 254, 938 254" stroke="#B91C1C" stroke-opacity="0.82" marker-end="url(#arrCrimson)" />
+    <!-- Heat & Archive -> Daily Papers -->
+    <path d="M 800 384 C 862 384, 876 364, 938 364" stroke="#0F766E" stroke-opacity="0.78" marker-end="url(#arrTeal)" />
+    <!-- Heat & Archive -> Agent Skill API -->
+    <path d="M 800 406 C 866 406, 876 458, 938 458" stroke="#9CA3AF" stroke-opacity="0.85" marker-end="url(#arrGray)" />
+  </g>
+
+  <!-- Subtle flowing signal dots on curves -->
+  <circle cx="364" cy="161" r="4" fill="#6D28D9" />
+  <circle cx="372" cy="312" r="4" fill="#0F766E" />
+  <circle cx="868" cy="252" r="4" fill="#B91C1C" />
+  <circle cx="870" cy="306" r="4" fill="#6D28D9" />
+  <circle cx="872" cy="374" r="4" fill="#0F766E" />
+
+  <!-- ==================== LEFT COLUMN: SOURCES ==================== -->
+  <g filter="url(#cardShadow)">
+    <!-- 1. arXiv Daily Papers -->
+    <rect x="42" y="112" width="256" height="78" rx="14" fill="#FFFFFF" stroke="#E4E1D8" stroke-width="1.4" />
+    <rect x="42" y="128" width="4" height="46" rx="2" fill="#141517" />
+    <text x="62" y="145" fill="#141517" font-size="16" font-weight="800" class="sans">arXiv Daily Papers</text>
+    <text x="62" y="170" fill="#6B7280" font-size="12.5" font-weight="600" class="mono">480+ days · 105k+ papers</text>
+
+    <!-- 2. Project Page HTML -->
+    <rect x="42" y="214" width="256" height="78" rx="14" fill="#FFFFFF" stroke="#D1FAE5" stroke-width="1.4" />
+    <rect x="42" y="230" width="4" height="46" rx="2" fill="#0F766E" />
+    <text x="62" y="247" fill="#141517" font-size="16" font-weight="800" class="sans">Project Page HTML</text>
+    <text x="62" y="272" fill="#0F766E" font-size="12.5" font-weight="700" class="sans">Zero-LLM code &amp; HF link mining</text>
+
+    <!-- 3. GitHub GraphQL -->
+    <rect x="42" y="316" width="256" height="78" rx="14" fill="#FFFFFF" stroke="#E4E1D8" stroke-width="1.4" />
+    <rect x="42" y="332" width="4" height="46" rx="2" fill="#3F424A" />
+    <text x="62" y="349" fill="#141517" font-size="16" font-weight="800" class="sans">GitHub GraphQL</text>
+    <text x="62" y="374" fill="#6B7280" font-size="12.5" font-weight="600" class="mono">Stars · Forks · Org owner</text>
+
+    <!-- 4. Hugging Face Hub -->
+    <rect x="42" y="418" width="256" height="76" rx="14" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.4" />
+    <rect x="42" y="434" width="4" height="44" rx="2" fill="#D97706" />
+    <text x="62" y="450" fill="#141517" font-size="16" font-weight="800" class="sans">Hugging Face Hub</text>
+    <text x="62" y="474" fill="#B45309" font-size="12.5" font-weight="700" class="mono">Daily · Upvotes · Models</text>
+  </g>
+
+  <!-- ==================== CENTER COLUMN: DUAL ENGINE ==================== -->
+  <g filter="url(#cardShadow)">
+    <!-- Top Engine: Daily LLM -->
+    <rect x="444" y="114" width="356" height="148" rx="16" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.8" />
+    <rect x="466" y="132" width="236" height="22" rx="11" fill="#EDE9FE" />
+    <text x="478" y="147" fill="#5B21B6" font-size="11" font-weight="800" letter-spacing="0.8" class="mono">DAILY LLM ENGINE · DEEPSEEK</text>
+    <text x="466" y="183" fill="#141517" font-size="18.5" font-weight="800" class="sans">AI Summary + 12-Area Tagging</text>
+    <text x="466" y="209" fill="#525660" font-size="13" font-weight="600" class="sans">TL;DR · Motivation · Method · Result</text>
+    <text x="466" y="233" fill="#6D28D9" font-size="12.5" font-weight="600" class="sans">5-Conf taxonomy · LLM-first (regex fallback*)</text>
+
+    <!-- Bottom Engine: Heat & All-Time Archive -->
+    <rect x="444" y="286" width="356" height="206" rx="16" fill="#FEF2F2" stroke="#FECACA" stroke-width="1.8" />
+    <rect x="466" y="304" width="268" height="22" rx="11" fill="#FEE2E2" />
+    <text x="478" y="319" fill="#B91C1C" font-size="11" font-weight="800" letter-spacing="0.8" class="mono">HEAT &amp; ARCHIVE ENGINE · 2× / DAY</text>
+    <text x="466" y="356" fill="#141517" font-size="18.5" font-weight="800" class="sans">14D Heat + All-Time Rollup</text>
+    <text x="466" y="384" fill="#525660" font-size="13" font-weight="600" class="sans">GH + HF resonance · frozen dates archive once</text>
+    <text x="466" y="408" fill="#0F766E" font-size="13" font-weight="700" class="sans">12-Area lazy JSON shards · fast first paint</text>
+
+    <!-- Mini 3-part influence bar graphic -->
+    <rect x="466" y="432" width="312" height="10" rx="5" fill="#FDE8E8" />
+    <rect x="466" y="432" width="156" height="10" rx="5" fill="#0F766E" />
+    <rect x="624" y="432" width="93" height="10" rx="3" fill="#5B21B6" />
+    <rect x="719" y="432" width="59" height="10" rx="4" fill="#B91C1C" />
+    <text x="466" y="464" fill="#525660" font-size="11" font-weight="600" class="mono">Open Source 50 · Academic 30 · Momentum 20</text>
+  </g>
+
+  <!-- ==================== RIGHT COLUMN: OUTPUTS ==================== -->
+  <g>
+    <!-- 1. Labs & PIs (Hero Dark Card) -->
+    <g filter="url(#heroShadow)">
+      <rect x="944" y="112" width="254" height="80" rx="14" fill="#141517" />
+      <text x="966" y="145" fill="#FFFFFF" font-size="17" font-weight="800" class="sans">Labs &amp; PIs</text>
+      <text x="966" y="170" fill="#D1D5DB" font-size="12" font-weight="600" class="mono">648 Orgs · 6,829 PIs</text>
+      <rect x="1136" y="131" width="46" height="22" rx="6" fill="#2A2D34" />
+      <text x="1159" y="146" text-anchor="middle" fill="#FCA5A5" font-size="11.5" font-weight="800" class="mono">86.4</text>
+    </g>
+
+    <g filter="url(#cardShadow)">
+      <!-- 2. 14D Trending -->
+      <rect x="944" y="214" width="254" height="78" rx="14" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.6" />
+      <text x="966" y="247" fill="#B91C1C" font-size="17" font-weight="800" class="sans">14D Trending</text>
+      <text x="966" y="272" fill="#525660" font-size="12.5" font-weight="600" class="sans">Heat Matrix · Rising (Δ)</text>
+
+      <!-- 3. Daily Papers -->
+      <rect x="944" y="316" width="254" height="78" rx="14" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.6" />
+      <text x="966" y="349" fill="#0F766E" font-size="17" font-weight="800" class="sans">Daily Papers</text>
+      <text x="966" y="374" fill="#525660" font-size="12.5" font-weight="600" class="sans">Heat/Lab Badges · Follow Sync</text>
+
+      <!-- 4. Agent Skill API -->
+      <rect x="944" y="418" width="254" height="76" rx="14" fill="#FFFFFF" stroke="#E4E1D8" stroke-width="1.4" />
+      <text x="966" y="450" fill="#141517" font-size="16.5" font-weight="800" class="sans">Agent Skill JSON</text>
+      <text x="966" y="474" fill="#6B7280" font-size="11.5" font-weight="600" class="mono">?days=7&amp;sort=heat&amp;top_k=20</text>
+    </g>
+  </g>
+</svg>
