@@ -24,6 +24,7 @@ from content_filter import is_sensitive
 from runtime import (
     build_chat_openai_kwargs,
     extract_partial_ai_fields,
+    normalize_llm_topics,
     raise_if_processing_failed,
 )
 
@@ -106,12 +107,16 @@ def process_single_item(chain, item: Dict, language: str) -> Dict:
         "conclusion": "Conclusion extraction failed"
     }
     
+    paper_title = (item.get("title") or "").strip()
+    paper_summary = (item.get("summary") or "").strip()
+    content_payload = f"Title: {paper_title}\n\nAbstract: {paper_summary}" if paper_title else paper_summary
+
     max_parse_attempts = 2
     for attempt in range(max_parse_attempts):
         try:
             response: Structure = chain.invoke({
                 "language": language,
-                "content": item['summary']
+                "content": content_payload
             })
             if response is None:
                 if attempt + 1 < max_parse_attempts:
@@ -168,10 +173,11 @@ def process_single_item(chain, item: Dict, language: str) -> Dict:
             print(f"Unexpected error for {item.get('id', 'unknown')}: {e}", file=sys.stderr)
             raise RuntimeError(f"AI request failed for {item.get('id', 'unknown')}") from e
     
-    # Final validation to ensure all required fields exist
+    # Final validation to ensure all required text fields exist and topics is a clean canonical list
     for field in default_ai_fields.keys():
         if field not in item['AI'] or not item['AI'][field]:
             item['AI'][field] = default_ai_fields[field]
+    item['AI']['topics'] = normalize_llm_topics(item['AI'].get('topics'))
 
     # 检查 AI 生成的所有字段
     for v in item.get("AI", {}).values():

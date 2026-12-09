@@ -2,8 +2,8 @@ name: Update Paper Heat (HF + GitHub)
 
 on:
   schedule:
-    # Twice daily (02:00 UTC and 14:00 UTC)
-    - cron: "0 2,14 * * *"
+    # Twice daily at off-peak minutes (02:23 UTC / 10:23 BJT and 14:23 UTC / 22:23 BJT)
+    - cron: "23 2,14 * * *"
   workflow_run:
     workflows: ["arXiv-daily-ai-enhanced"]
     types: [completed]
@@ -48,7 +48,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run 14-day rolling heat update
+      - name: Run 14-day rolling heat & All-Time Labs archive update
         if: steps.checkout_data.outcome == 'success'
         working-directory: code
         env:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from .fetchers import (
     fetch_hf_daily_papers,
     fetch_hf_papers_batch,
 )
+from .labs import build_leaders_payload, split_leaders_shards, update_labs_archive
 from .scoring import assign_category_percentiles, compute_heat_score
 
 DATE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:_AI_enhanced_([A-Za-z]+))?\.jsonl$")
@@ -105,6 +107,22 @@ def load_json_if_exists(path: Path, default: Any) -> Any:
 def save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def load_json_gz_if_exists(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json_gz(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8", compresslevel=6) as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -257,6 +275,7 @@ def run_update(
     data_dir: Path,
     heat_dir: Path,
     window_days: int = 14,
+    labs_window_days: int = 90,
     today_str: Optional[str] = None,
     preferred_lang: str = "Chinese",
     max_latest_papers: int = 250,
@@ -547,6 +566,7 @@ def run_update(
                 "categories": paper.get("categories", []),
                 "abs": paper.get("abs") or f"https://arxiv.org/abs/{pid}",
                 "tldr": ai_fields.get("tldr") or paper.get("summary", ""),
+                "ai_topics": ai_fields.get("topics") or [],
                 "motivation": ai_fields.get("motivation", ""),
                 "method": ai_fields.get("method", ""),
                 "result": ai_fields.get("result", ""),
@@ -606,7 +626,7 @@ def run_update(
         "papers": tracked_items[:max_latest_papers],
     }
 
-    # Persist outputs
+    # Persist heat outputs
     save_json(
         registry_path,
         {
@@ -624,6 +644,76 @@ def run_update(
             "papers": date_entries,
         })
 
+    # 11. Incrementally update All-Time Leading Labs & Research Groups (0 extra API calls; each historical date frozen once)
+    t_labs = time.time()
+    labs_archive_path = heat_dir / "labs_archive.json.gz"
+    existing_labs_archive = load_json_gz_if_exists(labs_archive_path, {})
+    updated_labs_archive, labs_cache_stats = update_labs_archive(
+        existing_archive=existing_labs_archive,
+        data_dir=data_dir,
+        heat_by_date_dir=heat_dir / "by-date",
+        active_dates=set(window_dates),
+        today=today,
+        load_jsonl_fn=load_jsonl_papers,
+        load_json_fn=load_json_if_exists,
+        preferred_lang=preferred_lang,
+    )
+
+    # Overlay ALL papers in the active 14d window (enriching tracked papers with live heat/links)
+    tracked_by_id = {x["id"]: x for x in tracked_items}
+    active_window_papers: List[Dict[str, Any]] = []
+    for pid, paper in papers_by_id.items():
+        if pid in tracked_by_id:
+            t_item = dict(tracked_by_id[pid])
+            t_item["comment"] = paper.get("comment") or ""
+            t_item["summary"] = paper.get("summary") or ""
+            t_item["code_url"] = paper.get("code_url") or ""
+            t_item["code_stars"] = paper.get("code_stars") or 0
+            active_window_papers.append(t_item)
+        else:
+            ai_f = paper.get("AI") or {}
+            active_window_papers.append(
+                {
+                    "id": pid,
+                    "date": paper.get("_date") or "",
+                    "title": paper.get("title") or "",
+                    "authors": paper.get("authors") or [],
+                    "categories": paper.get("categories") or [],
+                    "comment": paper.get("comment") or "",
+                    "summary": paper.get("summary") or "",
+                    "code_url": paper.get("code_url") or "",
+                    "code_stars": paper.get("code_stars") or 0,
+                    "abs": paper.get("abs") or f"https://arxiv.org/abs/{pid}",
+                    "tldr": ai_f.get("tldr") or paper.get("summary") or "",
+                    "ai_topics": ai_f.get("topics") or [],
+                    "links": {},
+                    "heat": {},
+                }
+            )
+
+    leaders_payload = build_leaders_payload(
+        archive=updated_labs_archive,
+        active_window_papers=active_window_papers,
+        registry_entries=entries,
+        active_dates=set(window_dates),
+        today_iso=today_iso,
+        active_window_days=window_days,
+    )
+    overview_leaders, badges_payload, area_shards = split_leaders_shards(leaders_payload)
+    save_json_gz(labs_archive_path, updated_labs_archive)
+    save_json(heat_dir / "leaders.json", overview_leaders)
+    save_json(heat_dir / "leaders_badges.json", badges_payload)
+    for aid, shard in area_shards.items():
+        save_json(heat_dir / "leaders_by_area" / f"{aid}.json", shard)
+    print(
+        f"[labs] All-time archive updated in {time.time() - t_labs:.2f}s "
+        f"(reused_dates={labs_cache_stats['reused_dates']}, "
+        f"newly_archived={labs_cache_stats['newly_archived_dates']}, "
+        f"active_14d={len(window_dates)}, "
+        f"total_papers={leaders_payload['summary']['indexed_papers']}) -> "
+        f"orgs={leaders_payload['summary']['total_orgs']}, groups={leaders_payload['summary']['total_groups']}"
+    )
+
     elapsed = round(time.time() - t0, 2)
     print(
         f"[heat] Completed in {elapsed}s! Tracked={len(tracked_items)}, "
@@ -631,14 +721,21 @@ def run_update(
         f"Top1={tracked_items[0]['id'] if tracked_items else '-'} "
         f"({tracked_items[0]['heat']['score'] if tracked_items else 0})"
     )
-    return {"status": "ok", "elapsed_s": elapsed, **latest_payload["summary"]}
+    return {
+        "status": "ok",
+        "elapsed_s": elapsed,
+        **latest_payload["summary"],
+        "labs_orgs": leaders_payload["summary"]["total_orgs"],
+        "labs_groups": leaders_payload["summary"]["total_groups"],
+    }
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Update rolling arXiv paper heat data (HF + GitHub)")
+    parser = argparse.ArgumentParser(description="Update rolling arXiv paper heat & Labs data (HF + GitHub)")
     parser.add_argument("--data-dir", type=Path, default=Path("data"), help="Directory containing daily JSONL files")
     parser.add_argument("--heat-dir", type=Path, default=Path("heat"), help="Output directory for heat JSON files")
-    parser.add_argument("--window-days", type=int, default=14, help="Rolling tracking window in days (default: 14)")
+    parser.add_argument("--window-days", type=int, default=14, help="Rolling active heat window in days (default: 14)")
+    parser.add_argument("--labs-window-days", type=int, default=90, help="Rolling Labs aggregation window in days (default: 90)")
     parser.add_argument("--today", type=str, default=None, help="Override UTC date YYYY-MM-DD (for testing)")
     parser.add_argument("--language", type=str, default=os.environ.get("LANGUAGE", "Chinese"), help="Preferred AI summary language")
     parser.add_argument("--max-unauth-gh-rest", type=int, default=50, help="Max GitHub REST calls when no token is set")
@@ -652,6 +749,7 @@ def main() -> None:
         data_dir=args.data_dir,
         heat_dir=args.heat_dir,
         window_days=args.window_days,
+        labs_window_days=args.labs_window_days,
         today_str=args.today,
         preferred_lang=args.language,
         max_unauth_gh_rest=args.max_unauth_gh_rest,

@@ -248,14 +248,6 @@ header {
   box-shadow: 0 1px 3px rgba(20, 21, 23, 0.08);
 }
 
-.nav-heat-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--heat-ember);
-  display: inline-block;
-}
-
 .header-controls {
   display: flex;
   align-items: center;
@@ -879,6 +871,25 @@ main {
   background: #f5f3ff;
   color: #5b21b6;
   border-color: #e9d5ff;
+}
+
+.heat-chip-lab {
+  font-family: var(--font-sans);
+  font-weight: 550;
+  font-size: 11px;
+  background: #f0f6f4;
+  color: #1f5146;
+  border-color: #cde0da;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heat-chip-lab:hover {
+  background: #e2efea;
+  color: #133830;
+  border-color: #a8ccc1;
 }
 
 .heat-delta {

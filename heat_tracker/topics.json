@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "description": "12 orthogonal primary AI research areas synthesized from CVPR, NeurIPS, ICML, ICLR, and ACL/ARR official subject areas.",
+  "topics": [
+    {
+      "id": "foundation_llm",
+      "zh": "大模型与语言建模",
+      "en": "Foundation Models & LLMs",
+      "venues": ["ICLR", "ICML", "ACL", "NeurIPS"],
+      "title_pattern": "\\b((?<!multimodal )llms?|large language models?|(?<!vision[- ])(?<!visual[- ])(?<!multimodal[- ])language model(?:s|ing)?|moe|mixture[- ]of[- ]experts?|long-?context|tokeniz(?:er|ation)|scaling laws?|state[- ]space models?|mamba|retrieval[- ]augmented|\\brag\\b|text embeddings?|multimodal embeddings?|machine translation|multilingual|summarization|dialogue systems?|nlp)\\b|大语言模型|语言模型|混合专家|长上下文|嵌入模型|检索增强",
+      "body_pattern": "\\b(large language models?|mixture[- ]of[- ]experts?|scaling laws?|dense retrieval|retrieval[- ]augmented|embedding models?)\\b|大语言模型|语言模型预训练|混合专家|长上下文|多模态嵌入|嵌入模型|检索增强"
+    },
+    {
+      "id": "multimodal_vlm",
+      "zh": "多模态与视觉语言",
+      "en": "Multimodal & VLM",
+      "venues": ["CVPR", "ACL", "ICLR"],
+      "title_pattern": "\\b(vlms?|mllms?|multimodal|multi-modal|vision[- ]language|visual[- ]language|omni-?modal|cross-?modal|audio[- ]visual|vqa|visual question|\\bocr\\b|document understanding|speech|spoken|audio generation|text-to-speech|\\btts\\b|\\basr\\b|diarization)\\b|多模态|视觉语言|图文理解|语音识别|语音合成",
+      "body_pattern": "\\b(vlms?|mllms?|vision[- ]language models?|omni-?modal|audio[- ]visual|speech recognition|text-to-speech)\\b|多模态大|视觉语言模型|图文理解|语音合成|语音识别"
+    },
+    {
+      "id": "generative_media",
+      "zh": "图像与视频生成",
+      "en": "Image & Video Generation",
+      "venues": ["ICLR", "CVPR", "ICML"],
+      "title_pattern": "\\b(diffusion|flow matching|rectified flow|score matching|text-to-image|text-to-video|image-to-video|\\bt2i\\b|\\bt2v\\b|\\bi2v\\b|image generation|video generation|image editing|video editing|image synthesis|video synthesis|video creation|autoregressive image|pixel-space generation|makeup transfer)\\b|扩散模型|流匹配|图像生成|视频生成|文生图|文生视频|图像编辑|视频编辑",
+      "body_pattern": "\\b(diffusion models?|video diffusion|flow matching|rectified flow|text-to-image|text-to-video|image-to-video|image generation|video generation|image editing|video editing)\\b|扩散模型|扩散蒸馏|流匹配|文生图|文生视频|图像生成|视频生成|图像编辑"
+    },
+    {
+      "id": "vision_3d",
+      "zh": "3D/4D 视觉与几何",
+      "en": "3D Vision & Graphics",
+      "venues": ["CVPR"],
+      "title_pattern": "\\b(3d|4d|gaussian splat(?:ting)?|3dgs|nerf|mesh(?:es)?|point clouds?|3d reconstruction|4d reconstruction|3d generation|text-to-3d|image-to-3d|geometry|geometric|\\bslam\\b|novel view|view synthesis|stereo|depth estimation|camera pose|camera trajectory|spatial reasoning|ray tracing|rendering|3d proxies)\\b|三维重建|3D生成|4D理解|高斯泼溅|几何感知|点云|网格|渲染",
+      "body_pattern": "\\b(3d generation|3d reconstruction|4d understanding|gaussian splat(?:ting)?|3dgs|point clouds?|novel view synthesis|camera trajectory|spatial reasoning|geometric perception)\\b|三维重建|3D生成|4D理解|高斯泼溅|几何感知|空间推理"
+    },
+    {
+      "id": "visual_perception",
+      "zh": "视觉感知与视频理解",
+      "en": "Vision & Video Understanding",
+      "venues": ["CVPR"],
+      "title_pattern": "\\b(video understanding|video reasoning|streaming video|temporal grounding|action recognition|segmentation|object detection|object tracking|tracking|matting|geo-localization|localization|pose estimation|optical flow|low-level vision|super-resolution|image denoising|deblurring|inpainting|scene understanding|visual grounding|event[- ]based|computational imaging|face landmark|human pose|gesture|image similarity)\\b|视频理解|视频推理|流式视频|目标检测|语义分割|目标跟踪|视觉定位|姿态估计|底层视觉|超分辨率",
+      "body_pattern": "\\b(video understanding|video reasoning|streaming video|semantic segmentation|object detection|object tracking|visual grounding|pose estimation|super-resolution|scene understanding)\\b|视频理解|视频推理|流式视频|目标检测|语义分割|目标跟踪|视觉定位"
+    },
+    {
+      "id": "rl_agents",
+      "zh": "强化学习、规划与智能体",
+      "en": "RL, Planning & Agents",
+      "venues": ["NeurIPS", "ICML", "ICLR"],
+      "title_pattern": "\\b(reinforcement learning|\\brlhf\\b|\\bgrpo\\b|\\bppo\\b|\\bdpo\\b|offline rl|multi-agent|agents?|agentic|coding agent|gui agent|browser agent|mobile-use|computer[- ]use|tool[- ]use|tool[- ]using|harness(?:es)?|chain-of-thought|\\bcot\\b|test-time|verifier|reward models?|self-play|continual learning|lifelong learning|decision model|task delegation)\\b|强化学习|智能体|思维链|测试时|持续学习|奖励模型",
+      "body_pattern": "\\b(reinforcement learning|\\bgrpo\\b|\\brlhf\\b|coding agent|gui agent|agent harness|multi-agent|tool[- ]use|chain-of-thought|test-time scaling|reward models?|continual learning)\\b|强化学习|编程智能体|视觉智能体|智能体框架|思维链|奖励模型|持续学习"
+    },
+    {
+      "id": "embodied_world",
+      "zh": "具身、机器人与世界模型",
+      "en": "Embodied AI & World Models",
+      "venues": ["CVPR", "NeurIPS", "ICML"],
+      "title_pattern": "\\b(world[- ]?models?|world[- ]?action|world[- ]?states?|navigable worlds?|interactive worlds?|game worlds?|playable worlds?|4d world|world generation|world sim(?:ulation|ulator)?|embodied|robot|robots|robotic|robotics|manipulation|\\bvla\\b|vision-language-action|navigation|locomotion|humanoid|dexterous|teleop(?:eration)?|egocentric|autonomous driving|driving video)\\b|世界模型|具身|机器人|自动驾驶|操控|导航",
+      "body_pattern": "\\b(world[- ]?models?|world[- ]?action|world[- ]?states?|interactive worlds?|navigable worlds?|embodied|robotic|manipulation|vision-language-action|humanoid|dexterous|autonomous driving)\\b|世界模型|具身智能|机器人|自动驾驶|具身探索"
+    },
+    {
+      "id": "ml_systems",
+      "zh": "ML 系统与高效推理",
+      "en": "ML Systems & Efficiency",
+      "venues": ["ICML", "NeurIPS", "CVPR"],
+      "title_pattern": "\\b(distill(?:ation)?|quantiz(?:ation|ed)?|prun(?:ing|ed)?|compress(?:ion|ed)?|sparse attention|kv[- ]?cache|speculative decoding|draft[- ]and[- ]correct|block drafting|feature caching|memory-efficient|low[- ]latency|lora|peft|distributed training|gpu|kernel|cuda|flashattention|high-throughput serving|inference acceleration|diffusion acceleration)\\b|模型蒸馏|扩散蒸馏|量化|剪枝|压缩|投机解码|稀疏注意力|分布式训练|推理加速|推理系统",
+      "body_pattern": "\\b(distillation|quantization|pruning|speculative decoding|kv[- ]?cache|sparse attention|inference flops|low-latency|distributed training|gpu kernel|high-throughput serving)\\b|模型蒸馏|扩散蒸馏|量化|剪枝|投机解码|稀疏注意力|推理加速"
+    },
+    {
+      "id": "safety_interp",
+      "zh": "安全、对齐与可解释性",
+      "en": "Safety, Alignment & Interp",
+      "venues": ["ICML", "NeurIPS", "ICLR", "ACL"],
+      "title_pattern": "\\b(safety|human safety|ai safety|value alignment|human alignment|preference alignment|safety alignment|jailbreak|red[- ]?team(?:ing)?|hallucination|watermark(?:ing)?|privacy|guardrail|fairness|gender bias|social bias|toxic(?:ity)?|backdoor|adversarial (?:attack|defense|robustness|examples?)|trustworthy|interpretability|explainab(?:le|ility)|mechanistic|unlearning|differential privacy|ethics|accountability|spoof)\\b|安全推理|人类安全|安全对齐|偏好对齐|幻觉|水印|隐私保护|公平性|后门攻击|对抗攻击|可解释性|机器遗忘",
+      "body_pattern": "\\b(human safety|ai safety|value alignment|safety alignment|jailbreak|hallucination|watermark(?:ing)?|red[- ]?teaming|adversarial attack|mechanistic interpretability|machine unlearning|differential privacy)\\b|安全推理|人类安全|安全对齐|幻觉|水印|可解释性|隐私保护|对抗攻击"
+    },
+    {
+      "id": "eval_benchmarks",
+      "zh": "数据集与评测",
+      "en": "Datasets & Evaluation",
+      "venues": ["CVPR", "NeurIPS", "ICML", "ICLR", "ACL"],
+      "title_pattern": "\\b(bench|benchmarks?|benchmarking|datasets?|corpus|evaluat(?:or|ors|ing|ion)|leaderboard|llm[- ]as[- ]a[- ]judge|arena|reproducib(?:le|ility))\\b|评测基准|评估基准|数据集|评估器",
+      "body_pattern": "\\b(propose[sd]? .{0,35}(?:bench|benchmark|dataset)|introduce[sd]? .{0,35}(?:bench|benchmark|dataset)|new benchmark|evolving evaluators?|llm[- ]as[- ]a[- ]judge)\\b|评测基准|评估基准|新数据集|进化评估器"
+    },
+    {
+      "id": "ml_theory",
+      "zh": "理论、优化与概率",
+      "en": "Theory, Optimization & Prob",
+      "venues": ["ICML", "NeurIPS", "ICLR"],
+      "title_pattern": "\\b(convex optimization|non-convex optimization|stochastic optimization|combinatorial optimization|black-box optimization|bilevel optimization|stochastic gradient|convergence rate|generalization bound|sample complexity|learning theory|statistical learning|bayesian|variational inference|gaussian process(?:es)?|causal(?:ity| inference| discovery| repair)?|counterfactual|bandits?|game theory|nash equilibrium|information theory|graph neural|\\bgnn\\b|time[- ]series|meta-learning|active learning|online learning)\\b|凸优化|非凸优化|收敛性|泛化界|学习理论|贝叶斯|因果推断|博弈论|时间序列|图神经网络",
+      "body_pattern": "\\b(convergence rate|generalization bound|sample complexity|statistical learning theory|variational inference|causal inference|regret bound|nash equilibrium|time[- ]series forecasting)\\b|收敛性|泛化界|因果推断|贝叶斯推断|时间序列预测|博弈论"
+    },
+    {
+      "id": "ai4science",
+      "zh": "AI4Science 与医疗",
+      "en": "AI for Science & Health",
+      "venues": ["NeurIPS", "ICML", "ICLR", "CVPR"],
+      "title_pattern": "\\b(medical|clinical|healthcare|pathology|histopath(?:ology|ological)?|radiology|\\bmri\\b|ct scan|surgical|biomarker|protein|proteins|molecule|molecular|drug discovery|biology|biological|genomic|cell microscopy|chemistry|chemical|\\bpde\\b|fluid dynamics|weather forecasting|climate|earth observation|remote sensing|satellite|materials science|astronomy|neuroscience|\\beeg\\b|brain mri|brain visual)\\b|医学|医疗|临床|病理|生物|蛋白质|分子|药物|化学|气象|遥感|卫星|脑电",
+      "body_pattern": "\\b(histopath|pathology|clinical|biomarker|protein structure|protein folding|molecular|drug discovery|medical imaging|radiology|weather forecasting|remote sensing|partial differential equation)\\b|病理|临床|生物标志物|蛋白质|分子|药物发现|医学影像|遥感|气象预测"
+    }
+  ]
+}

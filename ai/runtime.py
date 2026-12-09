@@ -1,6 +1,14 @@
 """Runtime configuration shared by the paper-enhancement job."""
 
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
 from urllib.parse import urlparse
+
+TOPICS_CONFIG_PATH = Path(__file__).resolve().parent.parent / "heat_tracker" / "topics.json"
 
 
 STRICT_OPENAI_HOSTS = (
@@ -91,3 +99,64 @@ def raise_if_processing_failed(errors: list[str]) -> None:
     """Make a failed AI batch fail the workflow instead of publishing placeholders."""
     if errors:
         raise RuntimeError(f"{len(errors)} paper(s) failed AI enhancement: {errors[0]}")
+
+
+def load_topic_catalog(config_path: Path = TOPICS_CONFIG_PATH) -> List[dict]:
+    """Load canonical primary research areas from shared `heat_tracker/topics.json`."""
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        topics = raw.get("topics") or []
+        return [
+            {"id": str(t["id"]), "zh": str(t.get("zh") or t["id"]), "en": str(t.get("en") or t["id"])}
+            for t in topics
+            if isinstance(t, dict) and t.get("id")
+        ]
+    except Exception:
+        return []
+
+
+def build_topics_field_description(config_path: Path = TOPICS_CONFIG_PATH) -> str:
+    """Build concise enum instruction for structured LLM topic tagging."""
+    catalog = load_topic_catalog(config_path)
+    if not catalog:
+        return "Optional list of 1 to 2 primary research area IDs; return [] if none fit."
+    choices = ", ".join(f"{t['id']} ({t['en']})" for t in catalog)
+    return (
+        "Select 1 to 2 most relevant primary research area IDs strictly from this fixed list "
+        "(use exact snake_case IDs, ordered by relevance; return [] if none clearly fit): "
+        f"{choices}"
+    )
+
+
+def normalize_llm_topics(
+    raw: Any,
+    valid_ids: Optional[Tuple[str, ...]] = None,
+    max_topics: int = 2,
+) -> List[str]:
+    """Safely normalize LLM-returned topic IDs against canonical `topics.json` without ever raising."""
+    if valid_ids is None:
+        valid_set = {t["id"] for t in load_topic_catalog()}
+    else:
+        valid_set = set(valid_ids)
+    if not valid_set or raw is None:
+        return []
+
+    if isinstance(raw, str):
+        candidates = [p.strip() for p in re.split(r"[,;\n|]+", raw) if p.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        candidates = [str(x).strip() for x in raw if x is not None and str(x).strip()]
+    else:
+        return []
+
+    out: List[str] = []
+    seen = set()
+    for item in candidates:
+        # Handle models that echo "embodied_world (Embodied AI...)" instead of bare ID
+        token = item.strip().strip("\"'`[]()").split()[0].strip("\"'`[]():,.")
+        token = token.lower()
+        if token in valid_set and token not in seen:
+            seen.add(token)
+            out.append(token)
+            if len(out) >= max_topics:
+                break
+    return out

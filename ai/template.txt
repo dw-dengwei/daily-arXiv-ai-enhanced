@@ -1,4 +1,4 @@
-Please analyze the following abstract of papers. 
+Please analyze the following paper (title and abstract), summarize its key sections, and assign 1 to 2 primary research area IDs in the `topics` field.
 
 Content:
 {content}

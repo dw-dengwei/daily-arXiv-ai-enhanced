@@ -9,7 +9,7 @@
     <link rel="shortcut icon" type="image/png" href="assets/logo2-removebg-preview.png">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
     <link rel="stylesheet" href="css/styles.css?v=2.0.0">
-    <link rel="stylesheet" href="css/trending.css?v=2.0.0">
+    <link rel="stylesheet" href="css/trending.css?v=2.7.0">
     <script src="https://d3js.org/d3.v7.min.js"></script>
 
     <!-- Authentication Scripts -->
@@ -40,8 +40,9 @@
                 </div>
 
                 <nav class="site-nav" aria-label="Primary Navigation">
+                    <a href="labs.html" class="site-nav-link">Labs</a>
+                    <a href="trending.html" class="site-nav-link active">Trending</a>
                     <a href="index.html" class="site-nav-link">Papers</a>
-                    <a href="trending.html" class="site-nav-link active"><span class="nav-heat-dot"></span>Trending</a>
                     <a href="settings.html" class="site-nav-link">Settings</a>
                 </nav>
 
@@ -66,47 +67,13 @@
         </header>
 
         <main class="trending-main">
-            <!-- Editorial Masthead & Unified Stats Strip -->
-            <section class="trending-masthead">
-                <div class="masthead-left">
-                    <div class="masthead-eyebrow">14-DAY COMMUNITY RADAR · HUGGING FACE &amp; GITHUB</div>
-                    <h1>Trending Papers &amp; Heatmaps</h1>
-                    <p>基于 GitHub 开源仓库、Hugging Face 社区讨论与 Project Page 链接自动追踪，每 12 小时滚动刷新。</p>
+            <!-- Compact Single-Row Header -->
+            <section class="page-header-bar">
+                <div class="page-header-left">
+                    <h1>Trending Papers</h1>
+                    <span class="page-header-meta" id="trendingSummaryLine">Loading...</span>
                 </div>
-                <div class="masthead-right">
-                    <div class="updated-pill" id="updatedAtLabel">Loading...</div>
-                </div>
-            </section>
-
-            <section class="metrics-strip" id="kpiGrid">
-                <div class="metric-cell">
-                    <span class="metric-label">Window Papers</span>
-                    <div class="metric-row">
-                        <strong class="metric-value" id="kpiTotal">-</strong>
-                        <span class="metric-sub" id="kpiWindowSub">14d rolling</span>
-                    </div>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">Tracked Links</span>
-                    <div class="metric-row">
-                        <strong class="metric-value" id="kpiTracked">-</strong>
-                        <span class="metric-sub" id="kpiTrackedRatio">-</span>
-                    </div>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">Hot Papers (≥25)</span>
-                    <div class="metric-row">
-                        <strong class="metric-value accent-ember" id="kpiHot">-</strong>
-                        <span class="metric-sub">active buzz</span>
-                    </div>
-                </div>
-                <div class="metric-cell">
-                    <span class="metric-label">HF Daily Matched</span>
-                    <div class="metric-row">
-                        <strong class="metric-value accent-amber" id="kpiHfDaily">-</strong>
-                        <span class="metric-sub">community picks</span>
-                    </div>
-                </div>
+                <span class="page-header-updated" id="updatedAtLabel"></span>
             </section>
 
             <!-- Unified Control Bar -->
@@ -143,37 +110,21 @@
                             <button id="trendingSearchClear" style="display:none;" title="Clear">×</button>
                         </div>
                     </div>
-                    <div id="cellFilterChip" class="cell-filter-chip" style="display:none;">
-                        <span id="cellFilterText"></span>
-                        <button id="clearCellFilter" title="Clear filter">×</button>
-                    </div>
                 </div>
             </section>
 
-            <!-- Interactive Heatmaps -->
+            <!-- Interactive Paper Heat Matrix -->
             <section class="heatmap-stack">
                 <div class="heatmap-panel">
                     <div class="heatmap-panel-header">
                         <div>
-                            <h2>Category × Date Trend</h2>
-                            <p class="heatmap-subtitle">各领域每日热度峰值分布 · 点击任意色块可联动筛选下方榜单</p>
-                        </div>
-                        <div class="heatmap-legend" id="catLegend"></div>
-                    </div>
-                    <div class="heatmap-scroll">
-                        <div id="categoryHeatmap" class="heatmap-canvas">
-                            <div class="loading-container"><div class="loading-spinner"></div><p>Loading category heatmap...</p></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="heatmap-panel">
-                    <div class="heatmap-panel-header">
-                        <div>
                             <h2>Top Papers Heat Matrix</h2>
-                            <p class="heatmap-subtitle">Top 20 热门论文发布与热度演进矩阵 · 悬停查看当日增量，点击打开详情</p>
+                            <p class="heatmap-subtitle">近期热门论文热度演进 · 点击色块或标题看详情</p>
                         </div>
-                        <div class="heatmap-legend" id="paperLegend"></div>
+                        <div style="display:flex;align-items:center;gap:10px;">
+                            <div class="heatmap-legend" id="paperLegend"></div>
+                            <button class="matrix-toggle-btn" id="matrixLimitToggle">展开 Top 20</button>
+                        </div>
                     </div>
                     <div class="heatmap-scroll">
                         <div id="paperHeatmap" class="heatmap-canvas">
@@ -267,6 +218,6 @@
         </svg>
     </button>
 
-    <script src="js/trending.js?v=2.0.0"></script>
+    <script src="js/trending.js?v=2.7.0"></script>
 </body>
 </html>

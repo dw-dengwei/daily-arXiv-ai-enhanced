@@ -7,8 +7,8 @@ let currentCategory = 'all';
 let currentWindowDays = 14;
 let currentMetric = 'score'; // 'score' | 'velocity'
 let searchQuery = '';
-let selectedCellFilter = null; // { category, date } or null
 let currentModalIndex = 0;
+let heatmapLimit = 10;
 
 const HEAT_PALETTE = ['#fef3c7', '#fde68a', '#fdba74', '#fb923c', '#ea580c', '#b91c1c'];
 const RISING_PALETTE = ['#ecfdf5', '#a7f3d0', '#6ee7b7', '#34d399', '#059669', '#065f46'];
@@ -42,8 +42,6 @@ function initToolbarListeners() {
     btn.addEventListener('click', () => {
       currentWindowDays = Number(btn.dataset.days);
       document.querySelectorAll('#windowToggle .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
-      selectedCellFilter = null;
-      syncCellFilterChip();
       renderAll();
     });
   });
@@ -70,11 +68,14 @@ function initToolbarListeners() {
     renderLeaderboard();
   });
 
-  document.getElementById('clearCellFilter').addEventListener('click', () => {
-    selectedCellFilter = null;
-    syncCellFilterChip();
-    renderAll();
-  });
+  const matrixBtn = document.getElementById('matrixLimitToggle');
+  if (matrixBtn) {
+    matrixBtn.addEventListener('click', () => {
+      heatmapLimit = heatmapLimit === 10 ? 20 : 10;
+      matrixBtn.textContent = heatmapLimit === 10 ? '展开 Top 20' : '收起至 Top 10';
+      renderPaperHeatmap();
+    });
+  }
 }
 
 function initModalListeners() {
@@ -124,7 +125,6 @@ async function loadTrendingData() {
         <p style="color:#525660;font-size:13px;margin-top:6px;">${escapeHtml(err.message)}</p>
       </div>
     `;
-    document.getElementById('categoryHeatmap').innerHTML = msg;
     document.getElementById('paperHeatmap').innerHTML = msg;
     document.getElementById('trendingPaperContainer').innerHTML = msg;
   }
@@ -136,16 +136,15 @@ function updateKpis() {
   const tracked = s.tracked_papers || allTrendingPapers.length;
   const hot = s.hot_papers_count || 0;
   const hfDaily = s.hf_daily_matched || 0;
-  const ratio = total > 0 ? ((tracked / total) * 100).toFixed(1) : '0.0';
 
-  document.getElementById('kpiTotal').textContent = total.toLocaleString();
-  document.getElementById('kpiTracked').textContent = tracked.toLocaleString();
-  document.getElementById('kpiTrackedRatio').textContent = `${ratio}%`;
-  document.getElementById('kpiHot').textContent = hot.toLocaleString();
-  document.getElementById('kpiHfDaily').textContent = hfDaily.toLocaleString();
+  const summaryEl = document.getElementById('trendingSummaryLine');
+  if (summaryEl) {
+    summaryEl.innerHTML = `近 14 天 · <strong>${total.toLocaleString()}</strong> 篇 · <strong>${tracked.toLocaleString()}</strong> 篇有链接 · <strong>${hot.toLocaleString()}</strong> 篇高热 · <strong>${hfDaily.toLocaleString()}</strong> 篇 HF Daily`;
+  }
 
-  const updated = latestPayload.updated_at ? latestPayload.updated_at.replace('T', ' ').replace('Z', ' UTC') : '-';
-  document.getElementById('updatedAtLabel').textContent = `Updated ${updated}`;
+  const updated = latestPayload.updated_at ? latestPayload.updated_at.slice(5, 16).replace('T', ' ') + ' UTC' : '';
+  const updEl = document.getElementById('updatedAtLabel');
+  if (updEl && updated) updEl.textContent = `Updated ${updated}`;
 }
 
 function getWindowDates() {
@@ -173,8 +172,6 @@ function renderCategoryPills() {
   allBtn.innerHTML = `All<span class="category-count">${allTrendingPapers.length}</span>`;
   allBtn.addEventListener('click', () => {
     currentCategory = 'all';
-    selectedCellFilter = null;
-    syncCellFilterChip();
     renderCategoryPills();
     renderAll();
   });
@@ -186,8 +183,6 @@ function renderCategoryPills() {
     btn.innerHTML = `${cat}<span class="category-count">${counts[cat]}</span>`;
     btn.addEventListener('click', () => {
       currentCategory = cat;
-      selectedCellFilter = null;
-      syncCellFilterChip();
       renderCategoryPills();
       renderAll();
     });
@@ -195,21 +190,8 @@ function renderCategoryPills() {
   });
 }
 
-function syncCellFilterChip() {
-  const chip = document.getElementById('cellFilterChip');
-  const text = document.getElementById('cellFilterText');
-  if (selectedCellFilter) {
-    chip.style.display = 'inline-flex';
-    text.textContent = `${selectedCellFilter.category} · ${selectedCellFilter.date}`;
-  } else {
-    chip.style.display = 'none';
-  }
-}
-
 function renderAll() {
-  renderLegend('catLegend', currentMetric === 'velocity' ? RISING_PALETTE : HEAT_PALETTE, 'Low', 'High');
   renderLegend('paperLegend', currentMetric === 'velocity' ? RISING_PALETTE : HEAT_PALETTE, 'Low', 'High');
-  renderCategoryHeatmap();
   renderPaperHeatmap();
   renderLeaderboard();
 }
@@ -245,147 +227,7 @@ function hideTooltip() {
   document.getElementById('heatmapTooltip').style.display = 'none';
 }
 
-/* ==================== Heatmap 1: Category × Date ==================== */
-function renderCategoryHeatmap() {
-  const container = document.getElementById('categoryHeatmap');
-  container.innerHTML = '';
-
-  const hm = latestPayload.category_heatmap || {};
-  const dates = getWindowDates();
-  let categories = Array.isArray(hm.categories) ? hm.categories : [];
-  if (currentCategory !== 'all') {
-    categories = categories.filter(c => c === currentCategory);
-  }
-  const cells = hm.cells || {};
-
-  if (!dates.length || !categories.length) {
-    container.innerHTML = '<div class="loading-container"><p>No category trend data in this window.</p></div>';
-    return;
-  }
-
-  let maxVal = 1;
-  categories.forEach(cat => {
-    dates.forEach(d => {
-      const c = (cells[cat] && cells[cat][d]) || null;
-      if (!c) return;
-      const v = currentMetric === 'velocity' ? (c.total_stars + c.total_hf) : c.max_heat;
-      if (v > maxVal) maxVal = v;
-    });
-  });
-
-  const palette = currentMetric === 'velocity' ? RISING_PALETTE : HEAT_PALETTE;
-  const margin = { top: 28, right: 20, bottom: 10, left: 72 };
-  const availW = Math.max(520, container.clientWidth - margin.left - margin.right);
-  const cellW = Math.max(58, Math.min(110, Math.floor(availW / dates.length)));
-  const cellH = 34;
-  const width = margin.left + dates.length * cellW + margin.right;
-  const height = margin.top + categories.length * cellH + margin.bottom;
-
-  const svg = d3.select(container).append('svg').attr('width', width).attr('height', height);
-  const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
-
-  g.selectAll('.hm-col-label')
-    .data(dates)
-    .enter()
-    .append('text')
-    .attr('class', 'hm-col-label')
-    .attr('x', (d, i) => i * cellW + cellW / 2)
-    .attr('y', -10)
-    .attr('text-anchor', 'middle')
-    .text(d => d.slice(5));
-
-  g.selectAll('.hm-row-label')
-    .data(categories)
-    .enter()
-    .append('text')
-    .attr('class', 'hm-row-label mono-row')
-    .attr('x', -12)
-    .attr('y', (d, i) => i * cellH + cellH / 2 + 4)
-    .attr('text-anchor', 'end')
-    .text(d => d)
-    .on('click', (e, cat) => {
-      currentCategory = currentCategory === cat ? 'all' : cat;
-      selectedCellFilter = null;
-      syncCellFilterChip();
-      renderCategoryPills();
-      renderAll();
-    });
-
-  const flatData = [];
-  categories.forEach((cat, rIdx) => {
-    dates.forEach((d, cIdx) => {
-      flatData.push({ cat, date: d, rIdx, cIdx, info: (cells[cat] && cells[cat][d]) || null });
-    });
-  });
-
-  g.selectAll('.hm-cell')
-    .data(flatData)
-    .enter()
-    .append('rect')
-    .attr('class', d => {
-      const sel = selectedCellFilter && selectedCellFilter.category === d.cat && selectedCellFilter.date === d.date;
-      return `hm-cell ${sel ? 'hm-cell-selected' : ''}`;
-    })
-    .attr('x', d => d.cIdx * cellW + 2.5)
-    .attr('y', d => d.rIdx * cellH + 2.5)
-    .attr('width', cellW - 5)
-    .attr('height', cellH - 5)
-    .attr('rx', 5)
-    .attr('fill', d => {
-      if (!d.info) return '#f3f2ee';
-      const val = currentMetric === 'velocity' ? (d.info.total_stars + d.info.total_hf) : d.info.max_heat;
-      return getHeatColor(val, maxVal, palette);
-    })
-    .attr('stroke', '#e7e5e0')
-    .attr('stroke-width', 0.8)
-    .on('mousemove', (event, d) => {
-      if (!d.info) {
-        showTooltip(event, `<div class="tt-title">${d.cat} · ${d.date}</div><div class="tt-meta">No tracked papers on this date</div>`);
-        return;
-      }
-      showTooltip(
-        event,
-        `<div class="tt-title">${d.cat} · ${d.date}</div>
-         <div class="tt-meta">Peak Heat: <span class="tt-highlight">${d.info.max_heat}</span> · Avg: ${d.info.avg_heat}</div>
-         <div class="tt-meta">Hot (≥25): ${d.info.hot_count} / Tracked: ${d.info.tracked_count}</div>
-         <div class="tt-meta">GH ${formatCompactNum(d.info.total_stars)} stars · HF ${formatCompactNum(d.info.total_hf)}</div>
-         ${d.info.top_paper_title ? `<div class="tt-meta" style="margin-top:4px;color:#e4e4e7;">Top: ${escapeHtml(d.info.top_paper_title)}</div>` : ''}`
-      );
-    })
-    .on('mouseleave', hideTooltip)
-    .on('click', (event, d) => {
-      if (!d.info) return;
-      if (selectedCellFilter && selectedCellFilter.category === d.cat && selectedCellFilter.date === d.date) {
-        selectedCellFilter = null;
-      } else {
-        selectedCellFilter = { category: d.cat, date: d.date };
-      }
-      syncCellFilterChip();
-      renderAll();
-    });
-
-  g.selectAll('.hm-cell-text')
-    .data(flatData.filter(d => d.info))
-    .enter()
-    .append('text')
-    .attr('class', 'hm-cell-text')
-    .attr('x', d => d.cIdx * cellW + cellW / 2)
-    .attr('y', d => d.rIdx * cellH + cellH / 2 + 4)
-    .attr('text-anchor', 'middle')
-    .attr('fill', d => {
-      const val = currentMetric === 'velocity' ? (d.info.total_stars + d.info.total_hf) : d.info.max_heat;
-      return val / maxVal >= 0.55 ? '#ffffff' : '#3f434d';
-    })
-    .text(d => {
-      if (currentMetric === 'velocity') {
-        const tot = d.info.total_stars + d.info.total_hf;
-        return tot > 0 ? formatCompactNum(tot) : '·';
-      }
-      return d.info.max_heat > 0 ? `${Math.round(d.info.max_heat)}` : '·';
-    });
-}
-
-/* ==================== Heatmap 2: Top Papers × Date Matrix ==================== */
+/* ==================== Heatmap: Top Papers × Date Matrix ==================== */
 function renderPaperHeatmap() {
   const container = document.getElementById('paperHeatmap');
   container.innerHTML = '';
@@ -403,7 +245,7 @@ function renderPaperHeatmap() {
       if (dv !== 0) return dv;
     }
     return (b.heat?.score || 0) - (a.heat?.score || 0);
-  }).slice(0, 20);
+  }).slice(0, heatmapLimit);
 
   const xDateSet = new Set(windowDates);
   papers.forEach(p => {
@@ -562,9 +404,6 @@ function renderLeaderboard() {
   let list = allTrendingPapers.filter(p => !cutoffIso || p.date >= cutoffIso);
   if (currentCategory !== 'all') {
     list = list.filter(p => (p.categories || []).includes(currentCategory));
-  }
-  if (selectedCellFilter) {
-    list = list.filter(p => (p.categories && p.categories[0] === selectedCellFilter.category) && p.date === selectedCellFilter.date);
   }
   if (searchQuery) {
     list = list.filter(p => {

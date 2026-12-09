@@ -12,6 +12,7 @@ let urlTopKParam = null; // 从URL参数中获取的top_k
 let urlDaysParam = null; // 从URL参数中获取的days（近N天热榜API）
 let currentSortMode = localStorage.getItem('preferredSortMode') || 'smart';
 let heatByDateCache = {}; // date -> { paperId: heatObj }
+let leadersLookup = { featured_orgs: {}, featured_pis: {} }; // featured labs/PIs for subtle card badges
 let paperData = {};
 let flatpickrInstance = null;
 let isRangeMode = false;
@@ -532,6 +533,87 @@ function buildCardHeatBadge(paper) {
   return `<span class="heat-badge heat-none" title="${scoreTitle}">0.0</span>`;
 }
 
+async function loadLeadersLookup() {
+  if (isJsonMode()) return;
+  try {
+    // Prefer ultra-lightweight ~14KB badge index; fall back to leaders.json if older data branch
+    let resp = await DATA_CONFIG.fetchData('heat/leaders_badges.json');
+    if (!resp.ok) {
+      resp = await DATA_CONFIG.fetchData('heat/leaders.json');
+    }
+    if (!resp.ok) return;
+    const data = await resp.json();
+    leadersLookup = {
+      featured_orgs: (data && data.featured_orgs) ? data.featured_orgs : {},
+      featured_pis: (data && data.featured_pis) ? data.featured_pis : {}
+    };
+    if (paperData && Object.keys(paperData).length > 0 && !isJsonMode()) {
+      renderPapers();
+    }
+  } catch (err) {
+    // Silent fallback when leaders data is not yet generated
+  }
+}
+
+function escapeChipText(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getPaperLeadingBadge(paper) {
+  const featuredOrgs = leadersLookup && leadersLookup.featured_orgs ? leadersLookup.featured_orgs : null;
+  const featuredPis = leadersLookup && leadersLookup.featured_pis ? leadersLookup.featured_pis : null;
+  if (!featuredOrgs && !featuredPis) return '';
+
+  const links = paper.heatLinks || {};
+  const candidateOwners = [];
+
+  const codeRepos = Array.isArray(links.code_repos) ? links.code_repos : [];
+  codeRepos.forEach(u => {
+    const m = String(u || '').match(/github\.com\/([A-Za-z0-9._-]+)/i);
+    if (m && m[1]) candidateOwners.push(m[1]);
+  });
+  if (paper.code_url) {
+    const m = String(paper.code_url).match(/github\.com\/([A-Za-z0-9._-]+)/i);
+    if (m && m[1]) candidateOwners.push(m[1]);
+  }
+  const hfAssets = Array.isArray(links.hf_assets) ? links.hf_assets : [];
+  hfAssets.forEach(a => {
+    const id = String((a && a.id) || '');
+    if (id.includes('/')) candidateOwners.push(id.split('/')[0]);
+  });
+
+  if (featuredOrgs) {
+    for (const owner of candidateOwners) {
+      const slug = owner.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (slug && featuredOrgs[slug]) {
+        const org = featuredOrgs[slug];
+        const label = escapeChipText(org.name || owner);
+        const title = `Leading Lab · ${org.paper_count || 1} tracked papers · Lead ${org.lead_score || ''}`;
+        return `<a href="labs.html?entity=orgs&q=${encodeURIComponent(org.name || owner)}" class="heat-chip heat-chip-lab" title="${escapeChipText(title)}" onclick="event.stopPropagation()">Lab · ${label}</a>`;
+      }
+    }
+  }
+
+  if (featuredPis && paper.authors) {
+    const parts = String(paper.authors).split(',').map(s => s.trim()).filter(Boolean);
+    if (parts.length > 0) {
+      const piKey = parts[parts.length - 1].toLowerCase();
+      if (featuredPis[piKey]) {
+        const pi = featuredPis[piKey];
+        const label = escapeChipText(pi.name || parts[parts.length - 1]);
+        const title = `Leading Group (PI) · ${pi.paper_count || 1} tracked papers · Lead ${pi.lead_score || ''}`;
+        return `<a href="labs.html?entity=groups&q=${encodeURIComponent(pi.name || parts[parts.length - 1])}" class="heat-chip heat-chip-lab" title="${escapeChipText(title)}" onclick="event.stopPropagation()">Group · ${label}</a>`;
+      }
+    }
+  }
+
+  return '';
+}
+
 function buildCardSignalsHtml(paper) {
   const h = paper.heat || normalizeHeatObject(null);
   const links = paper.heatLinks || {};
@@ -566,6 +648,11 @@ function buildCardSignalsHtml(paper) {
 
   if (links.venue_hints && links.venue_hints.length > 0) {
     chips.push(`<span class="heat-chip heat-chip-venue" title="Venue">${links.venue_hints[0]}</span>`);
+  }
+
+  const labBadge = getPaperLeadingBadge(paper);
+  if (labBadge) {
+    chips.push(labBadge);
   }
 
   return chips.join('');
@@ -740,6 +827,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadUserKeywords();
     loadUserAuthors();
     syncSortControlsUI();
+    loadLeadersLookup();
   }
 
   // 如果URL指定了days参数（SKILL多日热榜拉取模式），直接走 heat/latest.json

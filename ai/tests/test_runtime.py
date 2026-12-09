@@ -2,7 +2,10 @@ import unittest
 
 from runtime import (
     build_chat_openai_kwargs,
+    build_topics_field_description,
     extract_partial_ai_fields,
+    load_topic_catalog,
+    normalize_llm_topics,
     raise_if_processing_failed,
 )
 
@@ -105,6 +108,25 @@ class BuildChatOpenAIKwargsTests(unittest.TestCase):
         """Catches swallowing authentication failures and publishing fallback summaries."""
         with self.assertRaisesRegex(RuntimeError, r"2 paper\(s\) failed"):
             raise_if_processing_failed(["401 Unauthorized", "401 Unauthorized"])
+
+    def test_topic_catalog_and_llm_topic_normalization(self):
+        """Ensures enhance.py shares topics.json and safely normalizes messy LLM outputs."""
+        catalog = load_topic_catalog()
+        self.assertEqual(12, len(catalog))
+        desc = build_topics_field_description()
+        self.assertIn("embodied_world", desc)
+        self.assertIn("foundation_llm", desc)
+
+        self.assertEqual(
+            ["embodied_world", "vision_3d"],
+            normalize_llm_topics(["embodied_world (Embodied AI)", "vision_3d", "hallucinated_id", "ml_systems"]),
+        )
+        self.assertEqual(
+            ["rl_agents", "eval_benchmarks"],
+            normalize_llm_topics("rl_agents, eval_benchmarks, rl_agents"),
+        )
+        self.assertEqual([], normalize_llm_topics(None))
+        self.assertEqual([], normalize_llm_topics(["nonexistent_area"]))
 
 
 if __name__ == "__main__":

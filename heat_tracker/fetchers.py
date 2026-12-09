@@ -77,6 +77,13 @@ def fetch_hf_daily_papers(dates: List[str], max_workers: int = 6) -> Dict[str, D
                     continue
                 upvotes = int(paper.get("upvotes") or 0)
                 num_comments = int(entry.get("numComments") or 0)
+                org_obj = entry.get("organization") or paper.get("organization") or {}
+                hf_org = None
+                if isinstance(org_obj, dict) and org_obj.get("name"):
+                    hf_org = {
+                        "name": str(org_obj.get("name")),
+                        "fullname": str(org_obj.get("fullname") or org_obj.get("name")),
+                    }
                 prev = found.get(pid)
                 if prev is None or upvotes >= prev["upvotes"]:
                     found[pid] = {
@@ -87,6 +94,7 @@ def fetch_hf_daily_papers(dates: List[str], max_workers: int = 6) -> Dict[str, D
                         "github_repo": paper.get("githubRepo") or entry.get("githubRepo"),
                         "github_stars": int(paper.get("githubStars") or entry.get("githubStars") or 0),
                         "project_page": paper.get("projectPage") or entry.get("projectPage"),
+                        "organization": hf_org,
                     }
     return found
 
@@ -107,6 +115,13 @@ def fetch_hf_papers_batch(arxiv_ids: Iterable[str], max_workers: int = 6) -> Dic
         if status == 200 and isinstance(data, dict):
             disc = data.get("discussion")
             comments = len(disc) if isinstance(disc, list) else int(data.get("numComments") or 0)
+            org_obj = data.get("organization") or {}
+            hf_org = None
+            if isinstance(org_obj, dict) and org_obj.get("name"):
+                hf_org = {
+                    "name": str(org_obj.get("name")),
+                    "fullname": str(org_obj.get("fullname") or org_obj.get("name")),
+                }
             return pid, status, {
                 "daily": False,
                 "upvotes": int(data.get("upvotes") or 0),
@@ -114,6 +129,7 @@ def fetch_hf_papers_batch(arxiv_ids: Iterable[str], max_workers: int = 6) -> Dic
                 "github_repo": data.get("githubRepo"),
                 "github_stars": int(data.get("githubStars") or 0),
                 "project_page": data.get("projectPage"),
+                "organization": hf_org,
             }
         return pid, status, None
 
@@ -190,13 +206,14 @@ def fetch_hf_assets_batch(assets: Iterable[Dict[str, str]], max_workers: int = 5
 
 
 def build_github_graphql_query(repos: List[Tuple[str, str]]) -> str:
-    """Build a single batched GraphQL query for up to ~50 repositories."""
+    """Build a single batched GraphQL query for up to ~50 repositories (includes owner org metadata)."""
     lines = ["query {"]
     for idx, (owner, name) in enumerate(repos):
         lines.append(
             f'  r{idx}: repository(owner: "{owner}", name: "{name}") {{ '
             "stargazerCount forkCount pushedAt isArchived isEmpty diskUsage "
-            "primaryLanguage { name } }"
+            "primaryLanguage { name } "
+            "owner { __typename login ... on Organization { name description } } }"
         )
     lines.append("}")
     return "\n".join(lines)
@@ -254,6 +271,7 @@ def fetch_github_repos_graphql(
                 continue
             primary_lang = (node.get("primaryLanguage") or {}).get("name")
             disk_kb = int(node.get("diskUsage") or 0)
+            owner_node = node.get("owner") or {}
             results[key] = {
                 "status": 200,
                 "stars": int(node.get("stargazerCount") or 0),
@@ -263,6 +281,10 @@ def fetch_github_repos_graphql(
                 "is_empty": bool(node.get("isEmpty")) or disk_kb <= 2,
                 "size_kb": disk_kb,
                 "language": primary_lang,
+                "owner_login": owner_node.get("login") or "",
+                "owner_type": owner_node.get("__typename") or "",
+                "owner_name": owner_node.get("name") or "",
+                "owner_bio": (owner_node.get("description") or "").strip()[:140],
             }
     return results
 
@@ -302,6 +324,7 @@ def fetch_github_repos_rest(
         rem = int(resp_h.get("x-ratelimit-remaining", "999") or "999")
         if status == 200 and isinstance(data, dict):
             size_kb = int(data.get("size") or 0)
+            owner_obj = data.get("owner") or {}
             return key, {
                 "status": 200,
                 "stars": int(data.get("stargazers_count") or 0),
@@ -311,6 +334,9 @@ def fetch_github_repos_rest(
                 "is_empty": size_kb <= 2,
                 "size_kb": size_kb,
                 "language": data.get("language"),
+                "owner_login": owner_obj.get("login") or "",
+                "owner_type": owner_obj.get("type") or "",
+                "owner_name": "",
             }, rem
         return key, {"status": status, "stars": 0, "forks": 0, "is_empty": True}, rem
 

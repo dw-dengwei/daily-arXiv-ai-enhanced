@@ -12,10 +12,24 @@ from heat_tracker.extract_links import (
     parse_project_page_html,
 )
 from heat_tracker.fetchers import build_github_graphql_query
+from heat_tracker.labs import (
+    aggregate_leaders,
+    build_leaders_payload,
+    build_paper_stub,
+    compute_lead_score,
+    extract_paper_topics,
+    extract_venue_signal,
+    resolve_paper_topics,
+    split_leaders_shards,
+    update_labs_archive,
+    update_labs_daily_index,
+)
 from heat_tracker.scoring import assign_category_percentiles, compute_heat_score
 from heat_tracker.update_heat import (
     build_category_heatmap,
     discover_window_data_files,
+    load_json_if_exists,
+    load_jsonl_papers,
     update_history,
 )
 
@@ -208,6 +222,339 @@ class TestScoringAndPipeline(unittest.TestCase):
             found = discover_window_data_files(d, dt.date(2026, 12, 8), window_days=14)
             self.assertEqual([x[0] for x in found], ["2026-12-05", "2026-12-08"])
             self.assertEqual(found[0][1].name, "2026-12-05_AI_enhanced_Chinese.jsonl")
+
+
+class TestLabsAggregation(unittest.TestCase):
+    def test_build_paper_stub_distinguishes_org_vs_user_and_dedups(self):
+        item = {
+            "id": "2612.06322",
+            "date": "2026-12-05",
+            "title": "Agentic Geometric Perception",
+            "authors": ["Alice Smith", "Bob Chen"],
+            "categories": ["cs.CV"],
+            "links": {
+                "code_repos": [
+                    "https://github.com/NVlabs/repo1",
+                    "https://github.com/NVlabs/repo2",
+                    "https://github.com/alice-personal/helper",
+                ],
+                "hf_assets": [],
+                "project_pages": [],
+            },
+            "heat": {"score": 79.3, "stars": 492, "hf_upvotes": 90, "hf_asset_likes": 0},
+        }
+        gh_metrics = {
+            "nvlabs/repo1": {"owner_type": "Organization", "owner_login": "NVlabs", "owner_name": "NVIDIA Research"},
+            "nvlabs/repo2": {"owner_type": "Organization", "owner_login": "NVlabs", "owner_name": "NVIDIA Research"},
+            "alice-personal/helper": {"owner_type": "User", "owner_login": "alice-personal"},
+        }
+        stub = build_paper_stub(item, gh_metrics=gh_metrics)
+        self.assertEqual(len(stub["orgs"]), 1)
+        self.assertEqual(stub["orgs"][0]["slug"], "nvlabs")
+        self.assertEqual(stub["orgs"][0]["source"], "github_org")
+
+    def test_lead_score_rewards_sustained_multi_paper_output(self):
+        one_hit = compute_lead_score([{"score": 85.0}])
+        sustained = compute_lead_score([{"score": 45.0}, {"score": 42.0}, {"score": 30.0}])
+        self.assertGreater(sustained, one_hit)
+
+    def test_incremental_daily_index_reuses_frozen_and_prunes_expired(self):
+        existing = {
+            "dates": {
+                "2026-08-01": {"frozen": True, "papers": [{"id": "old", "score": 50}]},
+                "2026-11-10": {"frozen": True, "papers": [{"id": "frozen_ok", "score": 40, "authors": ["A", "PI One"], "categories": ["cs.CV"], "orgs": []}]},
+                "2026-11-20": {"frozen": False, "papers": [{"id": "newly_frozen", "score": 35, "authors": ["B", "PI One"], "categories": ["cs.CV"], "orgs": []}]},
+            }
+        }
+        active_items = [
+            {
+                "id": "2612.06322",
+                "date": "2026-12-08",
+                "title": "New Hot Paper",
+                "authors": ["C", "PI One"],
+                "categories": ["cs.CV"],
+                "links": {"code_repos": ["https://github.com/NVlabs/p1"]},
+                "heat": {"score": 60.0, "stars": 200, "hf_upvotes": 40, "hf_asset_likes": 0},
+            }
+        ]
+        updated, stats = update_labs_daily_index(
+            existing_index=existing,
+            active_tracked_items=active_items,
+            registry_entries={
+                "2612.06322": {
+                    "last_gh_metrics": {
+                        "nvlabs/p1": {"owner_type": "Organization", "owner_login": "NVlabs", "owner_name": "NVlabs"}
+                    }
+                }
+            },
+            active_dates={"2026-12-08"},
+            today=dt.date(2026, 12, 8),
+            labs_window_days=90,
+        )
+        self.assertNotIn("2026-08-01", updated["dates"])
+        self.assertEqual(stats["reused_frozen_dates"], 1)
+        self.assertEqual(stats["newly_frozen_dates"], 1)
+        self.assertEqual(stats["active_dates_refreshed"], 1)
+        self.assertTrue(updated["dates"]["2026-11-20"]["frozen"])
+        self.assertFalse(updated["dates"]["2026-12-08"]["frozen"])
+
+        leaders = aggregate_leaders(updated, today_iso="2026-12-08")
+        self.assertEqual(leaders["groups"][0]["name"], "PI One")
+        self.assertEqual(leaders["groups"][0]["paper_count"], 3)
+        self.assertEqual(leaders["orgs"][0]["name"], "NVlabs")
+        self.assertEqual(leaders["orgs"][0]["subtitle"], "NVIDIA Research Labs")
+        self.assertEqual(len(leaders["topic_catalog"]), 12)
+
+    def test_topic_extraction_and_lab_focus_profile(self):
+        # World Models should map into embodied_world (#7), plus eval_benchmarks
+        topics = extract_paper_topics(
+            "LongWM-Bench: Benchmarking Persistent and Navigable Worlds over Long-Horizon Interaction",
+            "交互式世界模型长时程评测基准，评估具身探索与长期记忆能力",
+        )
+        self.assertIn("embodied_world", topics)
+        self.assertIn("eval_benchmarks", topics)
+
+        # Regression checks against false positives
+        stereo_topics = extract_paper_topics(
+            "StereoViT: Stereo Vision Transformer for Robust Robot Manipulation",
+            "基于预训练基座模型的双目视觉机器人操控方法",
+        )
+        self.assertIn("embodied_world", stereo_topics)
+        self.assertIn("vision_3d", stereo_topics)
+        self.assertNotIn("foundation_llm", stereo_topics)
+
+        wam_topics = extract_paper_topics(
+            "WAMderer: Spatially Grounded World-Action Model for Coherent Traversals",
+            "提出图像对齐相机射线令牌的世界动作模型",
+        )
+        self.assertEqual(wam_topics, ["embodied_world"])
+        self.assertNotIn("safety_interp", wam_topics)
+
+        stub_hot = build_paper_stub(
+            {
+                "id": "p1",
+                "date": "2026-12-08",
+                "title": "AnyFlow 2.0: Video Diffusion Distillation with Distributional Trajectory",
+                "tldr": "文生视频扩散蒸馏框架",
+                "authors": ["A", "PI Lab"],
+                "categories": ["cs.CV"],
+                "links": {"code_repos": ["https://github.com/NVlabs/anyflow"]},
+                "heat": {"score": 80.0, "stars": 500, "hf_upvotes": 40, "hf_asset_likes": 0},
+            },
+            gh_metrics={"nvlabs/anyflow": {"owner_type": "Organization", "owner_login": "NVlabs", "owner_bio": "NVIDIA Research"}},
+        )
+        stub_cold = build_paper_stub(
+            {
+                "id": "p2",
+                "date": "2026-12-08",
+                "title": "Pathology Histopathology Concept Prediction",
+                "tldr": "病理图像概念预测",
+                "authors": ["B", "PI Lab"],
+                "categories": ["cs.CV"],
+                "links": {"code_repos": ["https://github.com/NVlabs/histo"]},
+                "heat": {"score": 2.0, "stars": 5, "hf_upvotes": 0, "hf_asset_likes": 0},
+            },
+            gh_metrics={"nvlabs/histo": {"owner_type": "Organization", "owner_login": "NVlabs"}},
+        )
+        leaders = aggregate_leaders({"dates": {"2026-12-08": {"frozen": False, "papers": [stub_hot, stub_cold]}}}, today_iso="2026-12-08")
+        org = leaders["orgs"][0]
+        self.assertEqual(org["subtitle"], "NVIDIA Research")
+        # Hot paper topics (generative_media / ml_systems) should outrank cold ai4science paper
+        self.assertNotEqual(org["topics"][0], "ai4science")
+        self.assertTrue(any(t in org["topics"][:2] for t in ("generative_media", "ml_systems")))
+        # Unsupervised TF-IDF keywords should surface emerging title phrases without preset buzzwords
+        self.assertTrue(any("Diffusion" in kw or "Trajectory" in kw for kw in org["keywords"]))
+
+    def test_llm_topics_preferred_with_regex_fallback_and_source_preserved(self):
+        # 1. Valid LLM topics take priority and are marked "llm"
+        topics_llm, src_llm = resolve_paper_topics(
+            ["embodied_world", "vision_3d"],
+            "Can LLMs Solve Everything?",
+            "大语言模型综述",
+        )
+        self.assertEqual(topics_llm, ["embodied_world", "vision_3d"])
+        self.assertEqual(src_llm, "llm")
+
+        # 2. Absent / invalid LLM topics fall back to regex and are marked "rule"
+        topics_rule, src_rule = resolve_paper_topics(
+            ["bogus_tag"],
+            "StereoViT: Stereo Vision Transformer for Robust Robot Manipulation",
+            "双目视觉机器人操控",
+        )
+        self.assertEqual(src_rule, "rule")
+        self.assertIn("embodied_world", topics_rule)
+
+        # 3. Frozen LLM-tagged papers are NOT overwritten by regex even when topics_hash changes
+        stub_llm = build_paper_stub(
+            {
+                "id": "p_llm",
+                "date": "2026-12-08",
+                "title": "Abstract Poetic Paper Name",
+                "tldr": "一篇关于具身探索的文章",
+                "ai_topics": ["embodied_world"],
+                "authors": ["A", "PI One"],
+                "categories": ["cs.CV"],
+                "links": {"code_repos": ["https://github.com/NVlabs/p_llm"]},
+                "heat": {"score": 70.0, "stars": 200, "hf_upvotes": 20, "hf_asset_likes": 0},
+            }
+        )
+        stub_rule = build_paper_stub(
+            {
+                "id": "p_rule",
+                "date": "2026-12-08",
+                "title": "AnyFlow 2.0: Video Diffusion Distillation",
+                "tldr": "视频扩散蒸馏",
+                "authors": ["B", "PI Two"],
+                "categories": ["cs.CV"],
+                "links": {"code_repos": ["https://github.com/NVlabs/p_rule"]},
+                "heat": {"score": 60.0, "stars": 150, "hf_upvotes": 15, "hf_asset_likes": 0},
+            }
+        )
+        leaders = aggregate_leaders(
+            {"topics_hash": "old_hash", "dates": {"2026-12-08": {"frozen": True, "papers": [stub_llm, stub_rule]}}},
+            today_iso="2026-12-08",
+        )
+        self.assertEqual(leaders["papers"]["p_llm"]["topic_source"], "llm")
+        self.assertEqual(leaders["papers"]["p_llm"]["topics"], ["embodied_world"])
+        self.assertEqual(leaders["papers"]["p_rule"]["topic_source"], "rule")
+        self.assertEqual(leaders["summary"]["llm_classified_papers"], 1)
+        self.assertEqual(leaders["summary"]["rule_classified_papers"], 1)
+
+    def test_all_time_archive_incremental_and_per_area_rankings(self):
+        import json as _json
+
+        venue, is_v, is_o = extract_venue_signal("Accepted to CVPR 2025 (Oral)")
+        self.assertTrue(is_v and is_o)
+        self.assertEqual(venue, "CVPR 2025 Oral")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            # Historical day 1 (2025-05-10) with github.io lab + CVPR Oral
+            (data_dir / "2025-05-10_AI_enhanced_Chinese.jsonl").write_text(
+                _json.dumps(
+                    {
+                        "id": "2505.00001",
+                        "title": "GeoSplat: 3D Gaussian Splatting Reconstruction",
+                        "authors": ["Student A", "Prof ThreeD"],
+                        "categories": ["cs.CV"],
+                        "comment": "Accepted to CVPR 2025 Oral. Project: https://zju3dv.github.io/geosplat",
+                        "summary": "3D reconstruction paper",
+                        "AI": {"tldr": "三维重建方法", "topics": ["vision_3d"]},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            # Historical day 2 (2025-09-12) with same lab + world model paper
+            (data_dir / "2025-09-12_AI_enhanced_Chinese.jsonl").write_text(
+                _json.dumps(
+                    {
+                        "id": "2509.00002",
+                        "title": "WorldNav: Interactive World Models for Robot Navigation",
+                        "authors": ["Student B", "Prof ThreeD"],
+                        "categories": ["cs.CV"],
+                        "comment": "NeurIPS 2025. Code: https://github.com/zju3dv/worldnav",
+                        "summary": "World model paper",
+                        "AI": {"tldr": "世界模型机器人导航"},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # First archive run: scans both historical dates ONCE
+            archive1, stats1 = update_labs_archive(
+                existing_archive={},
+                data_dir=data_dir,
+                heat_by_date_dir=None,
+                active_dates={"2026-12-08"},
+                today=dt.date(2026, 12, 8),
+                load_jsonl_fn=load_jsonl_papers,
+                load_json_fn=load_json_if_exists,
+            )
+            self.assertEqual(stats1["newly_archived_dates"], 2)
+            self.assertEqual(stats1["reused_dates"], 0)
+            self.assertEqual(archive1["total_papers"], 2)
+
+            # Second archive run: 0 historical dates re-parsed!
+            archive2, stats2 = update_labs_archive(
+                existing_archive=archive1,
+                data_dir=data_dir,
+                heat_by_date_dir=None,
+                active_dates={"2026-12-08"},
+                today=dt.date(2026, 12, 8),
+                load_jsonl_fn=load_jsonl_papers,
+                load_json_fn=load_json_if_exists,
+            )
+            self.assertEqual(stats2["newly_archived_dates"], 0)
+            self.assertEqual(stats2["reused_dates"], 2)
+
+            # Overlay active 14d paper and verify All-Time + Per-Area leaderboards + homepage extraction
+            active_paper = {
+                "id": "2612.00003",
+                "date": "2026-12-08",
+                "title": "Fast3D: Real-Time 3D Mesh Generation",
+                "authors": ["Student C", "Prof ThreeD"],
+                "categories": ["cs.CV"],
+                "comment": "https://github.com/zju3dv/fast3d",
+                "summary": "",
+                "tldr": "快速 3D 网格生成",
+                "ai_topics": ["vision_3d"],
+                "links": {"code_repos": ["https://github.com/zju3dv/fast3d"]},
+                "heat": {
+                    "score": 55.0,
+                    "velocity": 12.5,
+                    "stars": 300,
+                    "forks": 42,
+                    "hf_upvotes": 20,
+                    "hf_asset_likes": 5,
+                    "hf_daily": True,
+                },
+            }
+            leaders = build_leaders_payload(
+                archive=archive2,
+                active_window_papers=[active_paper],
+                registry_entries={},
+                active_dates={"2026-12-08"},
+                today_iso="2026-12-08",
+            )
+            self.assertEqual(leaders["summary"]["indexed_dates"], 3)
+            self.assertEqual(leaders["summary"]["indexed_papers"], 3)
+            self.assertEqual(leaders["date_range"], ["2025-05-10", "2026-12-08"])
+            top_org = leaders["orgs"][0]
+            self.assertEqual(top_org["slug"], "zju3dv")
+            self.assertEqual(top_org["paper_count"], 3)
+            self.assertEqual(top_org["venue_count"], 2)
+            self.assertEqual(top_org["oral_count"], 1)
+            self.assertEqual(top_org["homepage"], "https://zju3dv.github.io")
+            # Extended Trending metrics & fused 0-100 Influence breakdown
+            self.assertEqual(top_org["total_forks"], 42)
+            self.assertEqual(top_org["hf_daily_count"], 1)
+            self.assertEqual(top_org["peak_heat"], 55.0)
+            self.assertEqual(top_org["velocity_sum"], 12.5)
+            self.assertGreater(top_org["lead_score"], 0.0)
+            self.assertLessEqual(top_org["lead_score"], 100.0)
+            bd = top_org["score_breakdown"]
+            self.assertIn("academic", bd)
+            self.assertIn("community", bd)
+            self.assertIn("momentum", bd)
+            self.assertGreater(bd["academic"], 0.0)
+            self.assertGreater(bd["community"], 0.0)
+            self.assertGreater(bd["momentum"], 0.0)
+            # Per-Area leaderboard for vision_3d has 2 papers, embodied_world has 1 paper
+            self.assertEqual(leaders["by_area"]["vision_3d"]["orgs"][0]["paper_count"], 2)
+            self.assertEqual(leaders["by_area"]["embodied_world"]["orgs"][0]["paper_count"], 1)
+
+            # Verify lean static sharding splits overview, badges, and per-area files cleanly
+            overview, badges, shards = split_leaders_shards(leaders)
+            self.assertTrue(overview["sharded"])
+            self.assertNotIn("by_area", overview)
+            self.assertEqual(overview["area_counts"]["vision_3d"], 2)
+            self.assertIn("zju3dv", badges["featured_orgs"])
+            self.assertIn("vision_3d", shards)
+            self.assertEqual(shards["vision_3d"]["orgs"][0]["slug"], "zju3dv")
+            self.assertTrue(all(pid in shards["vision_3d"]["papers"] for pid in shards["vision_3d"]["orgs"][0]["paper_ids"]))
 
 
 if __name__ == "__main__":
