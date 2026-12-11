@@ -183,6 +183,23 @@ class TestLinkExtraction(unittest.TestCase):
         self.assertEqual(bha["github_code_repos"], [])
         self.assertEqual([(a["type"], a["id"]) for a in bha["hf_assets"]], [("space", "LidongYang/BHA")])
 
+        # Regression test for HaloTok: styled `.btn` inside body card linking to a third-party benchmark repo
+        halotok_html = """
+        <html><body>
+          <div class="card card-pad">
+            <h3>Perception Test</h3>
+            <a class="btn dl" href="https://github.com/google-deepmind/perception_test">Original benchmark</a>
+            <a class="btn dl" href="https://github.com/facebookresearch/dinov3">DINOv3</a>
+          </div>
+        </body></html>
+        """
+        ht = parse_project_page_html(
+            halotok_html,
+            "https://halotok.insait.ai",
+            paper_title="Not All Tokens Are Worth Seeing: The Role of Background Tokens in Video",
+        )
+        self.assertEqual(ht["github_code_repos"], [])
+
     def test_verified_hf_paper_org_prevents_unrelated_hf_asset_attribution(self):
         stub = build_paper_stub(
             {
@@ -293,6 +310,107 @@ class TestScoringAndPipeline(unittest.TestCase):
             found = discover_window_data_files(d, dt.date(2026, 12, 8), window_days=14)
             self.assertEqual([x[0] for x in found], ["2026-12-05", "2026-12-08"])
             self.assertEqual(found[0][1].name, "2026-12-05_AI_enhanced_Chinese.jsonl")
+
+    def test_run_update_upgrades_legacy_registry_and_purges_polluted_links(self):
+        import json
+        from unittest import mock
+        from heat_tracker import update_heat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            heat_dir = Path(tmp) / "heat"
+            data_dir.mkdir()
+            heat_dir.mkdir()
+
+            paper = {
+                "id": "2611.36444",
+                "title": "Beyond Hierarchical Alignment: Distilling Teacher Diversity for Brain Visual Decoding",
+                "authors": ["Dongyang Li", "Quanying Liu"],
+                "categories": ["cs.CV"],
+                "summary": "We introduce BHA.",
+                "comment": "Project page: https://ncclab-sustech.github.io/BHA-project-page/",
+                "abs": "https://arxiv.org/abs/2611.36444",
+                "AI": {"tldr": "BHA summary", "topics": ["neuro_brain"]},
+            }
+            (data_dir / "2026-12-01_AI_enhanced_Chinese.jsonl").write_text(json.dumps(paper) + "\n", encoding="utf-8")
+
+            # Legacy v1 registry with polluted open_clip / mae project_page links
+            legacy_reg = {
+                "updated_at": "2026-12-10T00:00:00Z",
+                "window_days": 14,
+                "scanned_ids": ["2611.36444"],
+                "entries": {
+                    "2611.36444": {
+                        "id": "2611.36444",
+                        "date": "2026-12-01",
+                        "links": {
+                            "code_repos": [
+                                {"full_name": "mlfoundations/open_clip", "url": "https://github.com/mlfoundations/open_clip", "source": "project_page"},
+                                {"full_name": "facebookresearch/mae", "url": "https://github.com/facebookresearch/mae", "source": "project_page"},
+                            ],
+                            "page_repos": [],
+                            "gh_orgs": [],
+                            "hf_assets": [
+                                {"type": "space", "id": "LidongYang/BHA", "url": "https://huggingface.co/spaces/LidongYang/BHA", "source": "project_page"},
+                                {"type": "model", "id": "stabilityai/sdxl-turbo", "url": "https://huggingface.co/stabilityai/sdxl-turbo", "source": "project_page"},
+                            ],
+                            "project_pages": ["https://ncclab-sustech.github.io/BHA-project-page/"],
+                            "venue_hints": [],
+                        },
+                        "history": [{"d": "2026-12-10", "score": 65.0, "stars": 14323, "hf": 100}],
+                        "last_pp_rescan": "2026-12-10",
+                        "last_refreshed": "2026-12-10",
+                        "last_gh_metrics": {
+                            "mlfoundations/open_clip": {"status": 200, "stars": 14323, "forks": 2000},
+                            "facebookresearch/mae": {"status": 200, "stars": 8362, "forks": 1500},
+                        },
+                        "last_hf_paper": None,
+                        "last_hf_assets": {
+                            "model:stabilityai/sdxl-turbo": {"status": 200, "likes": 3000},
+                        },
+                    }
+                },
+            }
+            (heat_dir / "registry.json").write_text(json.dumps(legacy_reg), encoding="utf-8")
+
+            clean_bha_links = {
+                "2611.36444": {
+                    "code_repos": [],
+                    "page_repos": [],
+                    "gh_orgs": [],
+                    "hf_assets": [
+                        {"type": "space", "id": "LidongYang/BHA", "url": "https://huggingface.co/spaces/LidongYang/BHA", "source": "project_page"},
+                    ],
+                    "project_pages": ["https://ncclab-sustech.github.io/BHA-project-page/"],
+                    "venue_hints": [],
+                    "needs_pp_rescan": False,
+                }
+            }
+            with mock.patch.object(update_heat, "extract_links_batch", return_value=clean_bha_links), \
+                 mock.patch.object(update_heat, "fetch_hf_daily_papers", return_value={}), \
+                 mock.patch.object(update_heat, "fetch_hf_assets_batch", return_value={}), \
+                 mock.patch.object(update_heat, "fetch_github_repos", return_value=({}, "mock")):
+                res = update_heat.run_update(
+                    data_dir=data_dir,
+                    heat_dir=heat_dir,
+                    window_days=14,
+                    today_str="2026-12-11",
+                    skip_hf_individual=True,
+                )
+
+            self.assertEqual(res["status"], "ok")
+            new_reg = json.loads((heat_dir / "registry.json").read_text(encoding="utf-8"))
+            self.assertEqual(new_reg["extractor_version"], update_heat.LINK_EXTRACTOR_VERSION)
+            rec = new_reg["entries"]["2611.36444"]
+            self.assertEqual(rec["links"]["code_repos"], [])
+            self.assertEqual([a["id"] for a in rec["links"]["hf_assets"]], ["LidongYang/BHA"])
+            self.assertEqual(rec["last_gh_metrics"], {})
+            self.assertEqual(rec["last_hf_assets"], {})
+
+            latest = json.loads((heat_dir / "latest.json").read_text(encoding="utf-8"))
+            bha_out = latest["papers"][0]
+            self.assertEqual(bha_out["links"]["code_repos"], [])
+            self.assertEqual(bha_out["heat"]["stars"], 0)
 
 
 class TestLabsAggregation(unittest.TestCase):

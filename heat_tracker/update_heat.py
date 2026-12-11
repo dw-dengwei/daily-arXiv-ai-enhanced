@@ -347,7 +347,7 @@ def run_update(
         )
 
     # 3b. When link-extractor rules improve, cleanly re-crawl existing active entries that have project pages
-    prev_extractor_ver = int(registry.get("extractor_version") or 1)
+    prev_extractor_ver = int(registry_raw.get("extractor_version") or 1)
     if prev_extractor_ver < LINK_EXTRACTOR_VERSION:
         pp_upgrade_papers = [
             papers_by_id[pid]

@@ -17,7 +17,7 @@ import urllib.request
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-LINK_EXTRACTOR_VERSION = 2
+LINK_EXTRACTOR_VERSION = 3
 
 URL_RE = re.compile(r"https?://[^\s\)\]\}\>,;\"'<>]+")
 
@@ -133,6 +133,12 @@ FOOTER_TEMPLATE_HINTS: Tuple[str, ...] = (
     "template", "borrowed", "website source", "source code of this website",
     "this website", "creative commons", "cc-by", "license", "nerfies",
     "page template", "adapted from", "built with", "powered by",
+)
+
+THIRD_PARTY_LINK_HINTS: Tuple[str, ...] = (
+    "original benchmark", "original repo", "original repository", "original code",
+    "original codebase", "original paper", "original model", "original implementation",
+    "baseline", "prior work", "previous work", "borrowed from", "adapted from",
 )
 
 CODE_TEXT_HINTS: Tuple[str, ...] = (
@@ -313,8 +319,9 @@ class ProjectPageParser(HTMLParser):
         super().__init__()
         self.base_url = base_url
         self.links: List[Dict[str, Any]] = []
-        self._stack: List[Tuple[str, bool, bool]] = []
+        self._stack: List[Tuple[str, bool, bool, bool]] = []
         self._footer_depth = 0
+        self._hero_depth = 0
         self._links_zone_depth = 0
         self._cur_a: Optional[Dict[str, Any]] = None
         self._link_idx = 0
@@ -341,15 +348,22 @@ class ProjectPageParser(HTMLParser):
                 "baseline",
             )
         )
-        is_links_zone = tag == "header" or any(
+        is_hero_zone = tag == "header" or any(
             k in cls_id
             for k in (
                 "publication-links",
                 "link-block",
                 "hero",
-                "buttons",
                 "project-links",
                 "paper-links",
+                "title-links",
+                "author-links",
+            )
+        )
+        is_links_zone = is_hero_zone or any(
+            k in cls_id
+            for k in (
+                "buttons",
                 "btn",
                 "badge",
                 "cta",
@@ -357,9 +371,11 @@ class ProjectPageParser(HTMLParser):
         )
         if is_footer:
             self._footer_depth += 1
+        if is_hero_zone:
+            self._hero_depth += 1
         if is_links_zone:
             self._links_zone_depth += 1
-        self._stack.append((tag, is_footer, is_links_zone))
+        self._stack.append((tag, is_footer, is_hero_zone, is_links_zone))
 
         if tag == "a":
             href = (attr_map.get("href") or "").strip()
@@ -379,6 +395,7 @@ class ProjectPageParser(HTMLParser):
                     "aria": attr_map.get("aria-label", ""),
                     "icon_hints": [],
                     "in_footer": self._footer_depth > 0,
+                    "in_hero_zone": self._hero_depth > 0,
                     "in_links_zone": self._links_zone_depth > 0 or in_btn,
                     "order": self._link_idx,
                 }
@@ -408,11 +425,13 @@ class ProjectPageParser(HTMLParser):
             self.links.append(a)
             self._cur_a = None
         for i in range(len(self._stack) - 1, -1, -1):
-            st_tag, _, _ = self._stack[i]
+            st_tag = self._stack[i][0]
             if st_tag == tag:
-                for _, f_flag, lz_flag in self._stack[i:]:
+                for _, f_flag, h_flag, lz_flag in self._stack[i:]:
                     if f_flag:
                         self._footer_depth = max(0, self._footer_depth - 1)
+                    if h_flag:
+                        self._hero_depth = max(0, self._hero_depth - 1)
                     if lz_flag:
                         self._links_zone_depth = max(0, self._links_zone_depth - 1)
                 del self._stack[i:]
@@ -540,6 +559,9 @@ def parse_project_page_html(
             if in_footer and any(h in full_label for h in FOOTER_TEMPLATE_HINTS):
                 result["ignored_links"].append({"url": gh["url"], "reason": "footer_template_hint"})
                 continue
+            if any(h in full_label for h in THIRD_PARTY_LINK_HINTS):
+                result["ignored_links"].append({"url": gh["url"], "reason": "third_party_hint"})
+                continue
             if in_footer and not (len(a_text) <= 40 and any(h in visible_label for h in CODE_TEXT_HINTS)):
                 result["ignored_links"].append({"url": gh["url"], "reason": "in_footer_non_code"})
                 continue
@@ -548,7 +570,7 @@ def parse_project_page_html(
             seen_gh.add(key)
 
             if gh["type"] == "org":
-                if not in_footer and (a["in_links_zone"] or (pp_gh_owner and gh["owner"].lower() == pp_gh_owner)):
+                if not in_footer and (a["in_hero_zone"] or (pp_gh_owner and gh["owner"].lower() == pp_gh_owner)):
                     result["github_orgs"].append({"url": gh["url"], "owner": gh["owner"]})
                 continue
 
@@ -562,7 +584,13 @@ def parse_project_page_html(
                 (len(a_text) <= 40 and any(h in visible_label for h in CODE_TEXT_HINTS))
                 or "fa-github" in icon_str
             )
-            is_primary = bool((a["in_links_zone"] or has_code_label) and not in_footer)
+            matches_id = _identifier_matches_identity(
+                gh["full_name"], pp_gh_owner=pp_gh_owner, identity_tokens=identity_tokens
+            )
+            is_primary = bool(
+                not in_footer
+                and (has_code_label or a["in_hero_zone"] or (a["in_links_zone"] and matches_id))
+            )
 
             entry = {
                 "full_name": gh["full_name"],
@@ -590,6 +618,9 @@ def parse_project_page_html(
             if any(h in full_label for h in FOOTER_TEMPLATE_HINTS):
                 result["ignored_links"].append({"url": hf["url"], "reason": "footer_hint"})
                 continue
+            if any(h in full_label for h in THIRD_PARTY_LINK_HINTS):
+                result["ignored_links"].append({"url": hf["url"], "reason": "third_party_hint"})
+                continue
             if key in seen_hf:
                 continue
             seen_hf.add(key)
@@ -599,9 +630,13 @@ def parse_project_page_html(
                 (len(a_text) <= 40 and any(h in visible_label for h in HF_TEXT_HINTS))
                 or "huggingface" in icon_str
             )
+            matches_hf_id = _identifier_matches_identity(
+                hf["id"], pp_gh_owner=pp_gh_owner, identity_tokens=identity_tokens
+            )
             is_primary_hf = bool(
-                a["in_links_zone"]
+                a["in_hero_zone"]
                 or has_hf_label
+                or (a["in_links_zone"] and matches_hf_id)
                 or (pp_gh_owner and hf_ns == pp_gh_owner)
             )
             hf_entry = {
