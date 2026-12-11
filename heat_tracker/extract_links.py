@@ -17,6 +17,8 @@ import urllib.request
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+LINK_EXTRACTOR_VERSION = 2
+
 URL_RE = re.compile(r"https?://[^\s\)\]\}\>,;\"'<>]+")
 
 NON_PROJECT_PAGE_DOMAINS: Set[str] = {
@@ -123,6 +125,10 @@ HF_RESERVED_FIRST: Set[str] = {
     "new-dataset", "new-space",
 }
 
+TEMPLATE_HF_ASSETS: Set[str] = {
+    "tfrere/research-article-template-editor",
+}
+
 FOOTER_TEMPLATE_HINTS: Tuple[str, ...] = (
     "template", "borrowed", "website source", "source code of this website",
     "this website", "creative commons", "cc-by", "license", "nerfies",
@@ -132,6 +138,28 @@ FOOTER_TEMPLATE_HINTS: Tuple[str, ...] = (
 CODE_TEXT_HINTS: Tuple[str, ...] = (
     "code", "github", "repo", "repository", "implementation", "source", "official",
 )
+
+HF_TEXT_HINTS: Tuple[str, ...] = (
+    "hugging face", "huggingface", "model", "models", "dataset", "datasets",
+    "weights", "checkpoint", "checkpoints", "demo", "space", "collection", "hf",
+    "data", "weights",
+)
+
+GENERIC_IDENTITY_TOKENS: Set[str] = {
+    "github", "gitlab", "huggingface", "arxiv", "project", "page", "pages", "site",
+    "website", "homepage", "paper", "papers", "code", "repo", "demo", "data",
+    "dataset", "datasets", "model", "models", "space", "spaces", "benchmark",
+    "bench", "eval", "evaluation", "video", "image", "images", "audio", "text",
+    "world", "state", "states", "agent", "agents", "multi", "modal", "multimodal",
+    "vision", "visual", "language", "llm", "llms", "vlm", "vlms", "neural", "deep",
+    "learning", "training", "generation", "reasoning", "planning", "robot", "robotics",
+    "open", "fast", "real", "time", "scalable", "efficient", "unified", "toward",
+    "towards", "via", "for", "with", "from", "and", "the", "that", "this", "when",
+    "how", "why", "can", "into", "over", "under", "using", "based", "large", "scale",
+    "high", "low", "new", "web", "app", "org", "com", "net", "edu", "html", "index",
+    "research", "lab", "labs", "group", "team", "official", "release", "releases",
+    "main", "master", "blob", "tree", "src", "docs", "doc",
+}
 
 PAGE_REPO_NAME_HINTS: Tuple[str, ...] = (
     ".github.io", "-page", "_page", "-website", "_website", "-homepage",
@@ -296,8 +324,22 @@ class ProjectPageParser(HTMLParser):
         attr_map = {k.lower(): (v or "") for k, v in attrs}
         cls_id = f"{attr_map.get('class', '')} {attr_map.get('id', '')}".lower()
 
-        is_footer = tag == "footer" or any(
-            k in cls_id for k in ("footer", "acknowledg", "bibtex", "citation", "credit")
+        is_footer = tag in ("footer", "aside") or any(
+            k in cls_id
+            for k in (
+                "footer",
+                "acknowledg",
+                "bibtex",
+                "citation",
+                "credit",
+                "template-credit",
+                "sidenote",
+                "footnote",
+                "reference",
+                "related-work",
+                "related_work",
+                "baseline",
+            )
         )
         is_links_zone = tag == "header" or any(
             k in cls_id
@@ -310,6 +352,7 @@ class ProjectPageParser(HTMLParser):
                 "paper-links",
                 "btn",
                 "badge",
+                "cta",
             )
         )
         if is_footer:
@@ -324,7 +367,11 @@ class ProjectPageParser(HTMLParser):
                 abs_url = urllib.parse.urljoin(self.base_url, href)
                 self._link_idx += 1
                 a_cls = attr_map.get("class", "").lower()
-                in_btn = any(k in a_cls for k in ("button", "btn", "badge", "pill", "link"))
+                a_cls_tokens = set(re.split(r"[\s]+", a_cls))
+                in_btn = (
+                    any(k in a_cls for k in ("button", "btn", "badge", "pill", "cta"))
+                    or "pb" in a_cls_tokens
+                )
                 self._cur_a = {
                     "url": clean_url(abs_url),
                     "text_parts": [],
@@ -394,7 +441,51 @@ def _http_fetch_html(url: str, timeout: int = 8, max_bytes: int = 512 * 1024) ->
         return -1, url, str(e), b""
 
 
-def parse_project_page_html(html_text: str, final_url: str, source_url: Optional[str] = None) -> Dict[str, Any]:
+def _extract_identity_tokens(*texts: str) -> Set[str]:
+    """Extract distinctive alphanumeric tokens (>= 3 chars) identifying a paper/project."""
+    tokens: Set[str] = set()
+    for txt in texts:
+        if not txt:
+            continue
+        for tok in re.findall(r"[A-Za-z0-9]{3,}", txt.lower()):
+            if tok.isdigit() or tok in GENERIC_IDENTITY_TOKENS:
+                continue
+            tokens.add(tok)
+    return tokens
+
+
+def _identifier_matches_identity(
+    ident: str,
+    *,
+    pp_gh_owner: Optional[str],
+    identity_tokens: Set[str],
+) -> bool:
+    """Return True if a GitHub `owner/repo` or HF `ns/name` plausibly belongs to this paper."""
+    low = ident.lower()
+    parts = low.split("/", 1)
+    owner = parts[0] if parts else ""
+    name = parts[1] if len(parts) > 1 else ""
+    if pp_gh_owner and owner == pp_gh_owner:
+        return True
+    if not identity_tokens:
+        return False
+    name_tokens = _extract_identity_tokens(name, owner)
+    if name_tokens & identity_tokens:
+        return True
+    # Substring match for compact acronyms / compound names (e.g. "videocos" in "videocos-code")
+    compact_name = re.sub(r"[^a-z0-9]", "", name)
+    for tok in identity_tokens:
+        if len(tok) >= 4 and tok in compact_name:
+            return True
+    return False
+
+
+def parse_project_page_html(
+    html_text: str,
+    final_url: str,
+    source_url: Optional[str] = None,
+    paper_title: str = "",
+) -> Dict[str, Any]:
     """Pure HTML parsing & classification logic (unit-testable without network)."""
     source_url = source_url or final_url
     result: Dict[str, Any] = {
@@ -414,15 +505,30 @@ def parse_project_page_html(html_text: str, final_url: str, source_url: Optional
     pp_gh_owner = pp_host.split(".github.io")[0] if pp_host.endswith(".github.io") else None
     pp_subpath = [p for p in pp_parsed.path.split("/") if p]
     pp_subrepo = pp_subpath[0].lower() if (pp_gh_owner and pp_subpath) else None
+    pp_host_root = pp_host.split(".")[0] if pp_host else ""
+    # Lead phrase before ":" in title is almost always the method/system acronym (e.g. "VideoCoS", "Nanolize")
+    title_lead = paper_title.split(":", 1)[0] if ":" in paper_title else paper_title[:48]
+    identity_tokens = _extract_identity_tokens(
+        pp_host_root,
+        " ".join(pp_subpath[:2]),
+        title_lead,
+    )
 
     primary_code: List[Dict[str, Any]] = []
     secondary_code: List[Dict[str, Any]] = []
+    primary_hf: List[Dict[str, Any]] = []
+    secondary_hf: List[Dict[str, Any]] = []
     seen_gh: Set[str] = set()
     seen_hf: Set[str] = set()
 
     for a in parser.links:
         link_url = a["url"]
-        label = f"{a['text']} {a['title']} {a['aria']} {' '.join(a['icon_hints'])}".lower()
+        a_text = (a.get("text") or "").strip()
+        a_aria = (a.get("aria") or "").strip()
+        icon_str = " ".join(a.get("icon_hints") or []).lower()
+        # Use visible text + aria + icon hints (NOT `title="foo/bar on GitHub"`) for CTA detection
+        visible_label = f"{a_text} {a_aria} {icon_str}".lower()
+        full_label = f"{visible_label} {a.get('title', '')}".lower()
         in_footer = a["in_footer"]
 
         gh = parse_github_url(link_url)
@@ -431,10 +537,10 @@ def parse_project_page_html(html_text: str, final_url: str, source_url: Optional
             if gh["type"] != "org" and key in TEMPLATE_GITHUB_REPOS:
                 result["ignored_links"].append({"url": gh["url"], "reason": "template_blacklist"})
                 continue
-            if in_footer and any(h in label for h in FOOTER_TEMPLATE_HINTS):
+            if in_footer and any(h in full_label for h in FOOTER_TEMPLATE_HINTS):
                 result["ignored_links"].append({"url": gh["url"], "reason": "footer_template_hint"})
                 continue
-            if in_footer and not any(h in label for h in CODE_TEXT_HINTS):
+            if in_footer and not (len(a_text) <= 40 and any(h in visible_label for h in CODE_TEXT_HINTS)):
                 result["ignored_links"].append({"url": gh["url"], "reason": "in_footer_non_code"})
                 continue
             if key in seen_gh:
@@ -442,7 +548,8 @@ def parse_project_page_html(html_text: str, final_url: str, source_url: Optional
             seen_gh.add(key)
 
             if gh["type"] == "org":
-                result["github_orgs"].append({"url": gh["url"], "owner": gh["owner"]})
+                if not in_footer and (a["in_links_zone"] or (pp_gh_owner and gh["owner"].lower() == pp_gh_owner)):
+                    result["github_orgs"].append({"url": gh["url"], "owner": gh["owner"]})
                 continue
 
             is_same_as_gh_io_root = bool(pp_gh_owner and gh["repo"].lower() == f"{pp_gh_owner}.github.io")
@@ -451,8 +558,11 @@ def parse_project_page_html(html_text: str, final_url: str, source_url: Optional
                 if any(h in gh["repo"].lower() for h in ("-page", "_page", "website", "homepage")):
                     is_page_repo = True
 
-            has_code_label = any(h in label for h in CODE_TEXT_HINTS) or "fa-github" in label
-            is_primary = bool(a["in_links_zone"] or has_code_label)
+            has_code_label = (
+                (len(a_text) <= 40 and any(h in visible_label for h in CODE_TEXT_HINTS))
+                or "fa-github" in icon_str
+            )
+            is_primary = bool((a["in_links_zone"] or has_code_label) and not in_footer)
 
             entry = {
                 "full_name": gh["full_name"],
@@ -471,33 +581,82 @@ def parse_project_page_html(html_text: str, final_url: str, source_url: Optional
         hf = parse_hf_url(link_url)
         if hf:
             key = f"{hf['type']}:{hf['id'].lower()}"
-            if in_footer and any(h in label for h in FOOTER_TEMPLATE_HINTS):
+            if hf["id"].lower() in TEMPLATE_HF_ASSETS:
+                result["ignored_links"].append({"url": hf["url"], "reason": "template_blacklist"})
+                continue
+            if in_footer:
+                result["ignored_links"].append({"url": hf["url"], "reason": "in_footer_hf"})
+                continue
+            if any(h in full_label for h in FOOTER_TEMPLATE_HINTS):
                 result["ignored_links"].append({"url": hf["url"], "reason": "footer_hint"})
                 continue
             if key in seen_hf:
                 continue
             seen_hf.add(key)
-            result["hf_assets"].append(
-                {
-                    "type": hf["type"],
-                    "id": hf["id"],
-                    "url": hf["url"],
-                    "source": "project_page",
-                }
-            )
 
-    # Prefer button-zone / code-labeled repos to exclude third-party tools cited in body text
+            hf_ns = hf["id"].split("/")[0].lower() if "/" in hf["id"] else ""
+            has_hf_label = (
+                (len(a_text) <= 40 and any(h in visible_label for h in HF_TEXT_HINTS))
+                or "huggingface" in icon_str
+            )
+            is_primary_hf = bool(
+                a["in_links_zone"]
+                or has_hf_label
+                or (pp_gh_owner and hf_ns == pp_gh_owner)
+            )
+            hf_entry = {
+                "type": hf["type"],
+                "id": hf["id"],
+                "url": hf["url"],
+                "source": "project_page",
+                "primary": is_primary_hf,
+            }
+            if is_primary_hf:
+                primary_hf.append(hf_entry)
+            else:
+                secondary_hf.append(hf_entry)
+
+    # Prefer button-zone / CTA-labeled repos; never fall back to unrelated third-party body citations
     if primary_code:
         result["github_code_repos"] = primary_code[:4]
         for dropped in secondary_code:
             result["ignored_links"].append({"url": dropped["url"], "reason": "body_secondary_repo"})
     else:
-        result["github_code_repos"] = secondary_code[:2]
+        matched_sec = [
+            r for r in secondary_code
+            if _identifier_matches_identity(r["full_name"], pp_gh_owner=pp_gh_owner, identity_tokens=identity_tokens)
+        ]
+        result["github_code_repos"] = matched_sec[:2]
+        for dropped in secondary_code:
+            if dropped not in matched_sec[:2]:
+                result["ignored_links"].append({"url": dropped["url"], "reason": "body_secondary_repo"})
+
+    # Apply the same button-zone / ownership guard to Hugging Face assets (blocks third-party baselines/benchmarks)
+    if primary_hf:
+        result["hf_assets"] = [
+            {k: v for k, v in h.items() if k != "primary"}
+            for h in primary_hf[:4]
+        ]
+        for dropped in secondary_hf:
+            result["ignored_links"].append({"url": dropped["url"], "reason": "body_secondary_hf"})
+    else:
+        matched_hf = [
+            h for h in secondary_hf
+            if h["type"] == "paper"
+            or _identifier_matches_identity(h["id"], pp_gh_owner=pp_gh_owner, identity_tokens=identity_tokens)
+        ]
+        result["hf_assets"] = [
+            {k: v for k, v in h.items() if k != "primary"}
+            for h in matched_hf[:3]
+        ]
+        for dropped in secondary_hf:
+            if dropped not in matched_hf[:3]:
+                result["ignored_links"].append({"url": dropped["url"], "reason": "body_secondary_hf"})
 
     return result
 
 
-def crawl_project_page(url: str, timeout: int = 8) -> Dict[str, Any]:
+def crawl_project_page(url: str, timeout: int = 8, paper_title: str = "") -> Dict[str, Any]:
     t0 = time.time()
     status, final_url, ctype, raw = _http_fetch_html(url, timeout=timeout)
     elapsed = round(time.time() - t0, 2)
@@ -520,7 +679,12 @@ def crawl_project_page(url: str, timeout: int = 8) -> Dict[str, Any]:
         base["error"] = f"Non-HTML: {ctype}"
         return base
     try:
-        parsed = parse_project_page_html(raw.decode("utf-8", errors="replace"), final_url, source_url=url)
+        parsed = parse_project_page_html(
+            raw.decode("utf-8", errors="replace"),
+            final_url,
+            source_url=url,
+            paper_title=paper_title,
+        )
         base.update(parsed)
     except Exception as e:
         base["error"] = f"Parse error: {e}"
@@ -581,8 +745,9 @@ def extract_paper_links(
             project_pages.append(u)
 
     if crawl_pages and project_pages:
+        paper_title = paper.get("title") or ""
         for pp_url in project_pages[:2]:
-            res = crawl_project_page(pp_url, timeout=timeout)
+            res = crawl_project_page(pp_url, timeout=timeout, paper_title=paper_title)
             for r in res["github_code_repos"]:
                 code_repos.setdefault(
                     r["full_name"].lower(),

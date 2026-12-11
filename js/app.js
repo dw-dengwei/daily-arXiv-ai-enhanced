@@ -808,7 +808,7 @@ function matchPapersByKeywordsOrAuthor(papers, keywords, author) {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function initAppPage() {
   // 先解析URL中的API/筛选参数，JSON模式下跳过不必要的UI与GitHub统计请求
   urlCategoryParam = getUrlCategory();
   urlJsonParam = getJsonParam();
@@ -843,7 +843,13 @@ document.addEventListener('DOMContentLoaded', () => {
       outputJsonData([], urlCategoryParam || urlJsonParam || 'all', { error: 'No available dates found' });
     }
   });
-});
+}
+
+if (document.readyState === 'interactive' || document.readyState === 'complete') {
+  initAppPage();
+} else {
+  document.addEventListener('DOMContentLoaded', initAppPage);
+}
 
 async function fetchGitHubStats() {
   const starEl = document.getElementById('starCount');

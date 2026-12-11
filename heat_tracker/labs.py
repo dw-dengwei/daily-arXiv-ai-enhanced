@@ -681,6 +681,8 @@ def extract_orgs_from_paper(
                     "bio": "",
                 }
 
+    has_verified_org = any(o["source"] in ("github_org", "hf_org") for o in orgs_by_slug.values())
+
     hf_namespaces: Set[str] = set()
     for asset in links.get("hf_assets") or []:
         aid = str(asset.get("id") or "")
@@ -702,7 +704,8 @@ def extract_orgs_from_paper(
             if slug in orgs_by_slug:
                 if not orgs_by_slug[slug].get("hf_url"):
                     orgs_by_slug[slug]["hf_url"] = f"https://huggingface.co/{ns}"
-            else:
+            elif not has_verified_org:
+                # Only infer a new HF org when no authoritative GitHub/HF Paper org is already verified
                 orgs_by_slug[slug] = {
                     "slug": slug,
                     "name": ns,
@@ -1325,12 +1328,12 @@ def update_labs_archive(
     """
     needs_reset = (
         not existing_archive
-        or existing_archive.get("schema_version") != 3
+        or existing_archive.get("schema_version") != 4
         or existing_archive.get("topics_hash") != TOPICS_HASH
     )
     if needs_reset:
         archive: Dict[str, Any] = {
-            "schema_version": 3,
+            "schema_version": 4,
             "topics_hash": TOPICS_HASH,
             "updated_at": "",
             "processed_dates": [],

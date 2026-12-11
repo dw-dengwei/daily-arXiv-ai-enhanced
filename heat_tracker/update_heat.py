@@ -18,7 +18,13 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .extract_links import crawl_project_page, extract_links_batch, is_project_page_candidate, parse_github_url
+from .extract_links import (
+    LINK_EXTRACTOR_VERSION,
+    crawl_project_page,
+    extract_links_batch,
+    is_project_page_candidate,
+    parse_github_url,
+)
 from .fetchers import (
     fetch_github_repos,
     fetch_hf_assets_batch,
@@ -340,23 +346,78 @@ def run_update(
             f"{time.time() - t_ext:.2f}s -> {newly_tracked} newly tracked."
         )
 
+    # 3b. When link-extractor rules improve, cleanly re-crawl existing active entries that have project pages
+    prev_extractor_ver = int(registry.get("extractor_version") or 1)
+    if prev_extractor_ver < LINK_EXTRACTOR_VERSION:
+        pp_upgrade_papers = [
+            papers_by_id[pid]
+            for pid, rec in entries.items()
+            if pid in papers_by_id and ((rec.get("links") or {}).get("project_pages") or [])
+        ]
+        if pp_upgrade_papers:
+            t_upg = time.time()
+            upgraded_map = extract_links_batch(pp_upgrade_papers, max_workers=16, crawl_pages=True, timeout=8)
+            cleaned_cnt = 0
+            for p in pp_upgrade_papers:
+                pid = p["id"]
+                rec = entries[pid]
+                old_links = rec.get("links") or {}
+                old_gh_keys = {r["full_name"].lower() for r in (old_links.get("code_repos") or [])}
+                old_hf_keys = {f"{a['type']}:{a['id'].lower()}" for a in (old_links.get("hf_assets") or [])}
+
+                # Keep authoritative non-project-page links (summary/comment/hf_daily/hf_paper_api)
+                preserved: Dict[str, Any] = {
+                    "code_repos": [r for r in (old_links.get("code_repos") or []) if r.get("source") != "project_page"],
+                    "page_repos": [r for r in (old_links.get("page_repos") or []) if r.get("source") != "project_page"],
+                    "gh_orgs": [o for o in (old_links.get("gh_orgs") or []) if o.get("source") != "project_page"],
+                    "hf_assets": [a for a in (old_links.get("hf_assets") or []) if a.get("source") != "project_page"],
+                    "project_pages": list(old_links.get("project_pages") or []),
+                    "venue_hints": list(old_links.get("venue_hints") or []),
+                }
+                fresh_links = upgraded_map.get(pid) or {}
+                merged = merge_links(preserved, fresh_links)
+                rec["links"] = merged
+
+                new_gh_keys = {
+                    r["full_name"].lower()
+                    for r in (merged.get("code_repos") or []) + (merged.get("page_repos") or [])
+                }
+                new_hf_keys = {f"{a['type']}:{a['id'].lower()}" for a in (merged.get("hf_assets") or [])}
+                rec["last_gh_metrics"] = {
+                    k: v for k, v in (rec.get("last_gh_metrics") or {}).items() if k in new_gh_keys
+                }
+                rec["last_hf_assets"] = {
+                    k: v for k, v in (rec.get("last_hf_assets") or {}).items() if k in new_hf_keys
+                }
+                if (old_gh_keys - new_gh_keys) or (old_hf_keys - new_hf_keys):
+                    # Reset stale polluted history so bogus baseline stars/likes don't linger
+                    rec["history"] = []
+                    rec["last_refreshed"] = ""
+                    cleaned_cnt += 1
+            print(
+                f"[heat] Link extractor upgraded v{prev_extractor_ver}->v{LINK_EXTRACTOR_VERSION}: "
+                f"re-crawled {len(pp_upgrade_papers)} project pages in {time.time() - t_upg:.2f}s "
+                f"({cleaned_cnt} entries cleaned of third-party links)."
+            )
+
     # 4. Rescan pending Project Pages ("Code Coming Soon") for papers <= 7 days old once/day
-    rescan_targets: List[Tuple[str, str]] = []
+    rescan_targets: List[Tuple[str, str, str]] = []
     for pid, rec in entries.items():
         links = rec.get("links") or {}
         if not links.get("needs_pp_rescan"):
             continue
         age = (today - dt.date.fromisoformat(rec["date"])).days
         if age <= 7 and rec.get("last_pp_rescan") != today_iso:
+            ptitle = (papers_by_id.get(pid) or {}).get("title") or ""
             for pp_url in (links.get("project_pages") or [])[:1]:
-                rescan_targets.append((pid, pp_url))
+                rescan_targets.append((pid, pp_url, ptitle))
 
     if rescan_targets:
         t_rs = time.time()
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-            futs = {ex.submit(crawl_project_page, u, 8): pid for pid, u in rescan_targets}
+            futs = {ex.submit(crawl_project_page, u, 8, pt): pid for pid, u, pt in rescan_targets}
             rescanned_hits = 0
             for fut in concurrent.futures.as_completed(futs):
                 pid = futs[fut]
@@ -527,9 +588,14 @@ def run_update(
                     cached_hf_assets[k] = hf_assets_metrics_map[k]
             rec["last_hf_assets"] = cached_hf_assets
 
-        gh_list = list((rec.get("last_gh_metrics") or {}).values())
+        valid_gh_keys = {
+            r["full_name"].lower()
+            for r in (links.get("code_repos") or []) + (links.get("page_repos") or [])
+        }
+        valid_hf_keys = {f"{a['type']}:{a['id'].lower()}" for a in (links.get("hf_assets") or [])}
+        gh_list = [v for k, v in (rec.get("last_gh_metrics") or {}).items() if k in valid_gh_keys]
         hf_paper = hf_daily.get(pid) or rec.get("last_hf_paper")
-        hf_asset_list = list((rec.get("last_hf_assets") or {}).values())
+        hf_asset_list = [v for k, v in (rec.get("last_hf_assets") or {}).items() if k in valid_hf_keys]
 
         # Exclude today's previous run when computing day-over-day delta
         prev_history = [h for h in (rec.get("history") or []) if h.get("d") != today_iso]
@@ -630,6 +696,7 @@ def run_update(
     save_json(
         registry_path,
         {
+            "extractor_version": LINK_EXTRACTOR_VERSION,
             "updated_at": updated_at,
             "window_days": window_days,
             "scanned_ids": sorted(scanned_ids),

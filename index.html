@@ -3,14 +3,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="daily arxiv ai-enhanced">
+    <meta name="description" content="14-day arXiv paper heat trends and leaderboard">
     <title>Daily arXiv AI Enhanced</title>
     <link rel="icon" type="image/png" href="assets/logo2-removebg-preview.png">
     <link rel="shortcut icon" type="image/png" href="assets/logo2-removebg-preview.png">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
     <link rel="stylesheet" href="css/styles.css?v=2.2.0">
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <link rel="stylesheet" href="css/trending.css?v=2.8.0">
 
     <!-- Authentication Scripts -->
     <script src="js/auth-config.js"></script>
@@ -40,26 +39,13 @@
                 </div>
 
                 <nav class="site-nav" aria-label="Primary Navigation">
+                    <a href="index.html" class="site-nav-link active">Trending</a>
                     <a href="labs.html" class="site-nav-link">Labs</a>
-                    <a href="trending.html" class="site-nav-link">Trending</a>
-                    <a href="index.html" class="site-nav-link active">Papers</a>
+                    <a href="papers.html" class="site-nav-link">Papers</a>
                     <a href="settings.html" class="site-nav-link">Settings</a>
                 </nav>
 
                 <div class="header-controls">
-                    <div class="date-selector">
-                        <div class="date-display">
-                            <span id="currentDate">Loading...</span>
-                            <button id="calendarButton" class="icon-button" title="Select Date / Range">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
-                                    <line x1="16" y1="2" x2="16" y2="6"></line>
-                                    <line x1="8" y1="2" x2="8" y2="6"></line>
-                                    <line x1="3" y1="10" x2="21" y2="10"></line>
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
                     <a href="https://github.com/dw-dengwei/daily-arXiv-ai-enhanced" target="_blank" class="github-pill" title="View on GitHub">
                         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
                             <path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"></path>
@@ -77,66 +63,66 @@
                     </button>
                 </div>
             </div>
+        </header>
 
-            <div class="category-nav">
-                <div class="category-label-container">
-                    <span class="category-nav-label">Category</span>
-                    <div class="category-scroll">
+        <main class="trending-main">
+            <!-- Compact Single-Row Header -->
+            <section class="page-header-bar">
+                <div class="page-header-left">
+                    <h1>Trending Papers</h1>
+                    <span class="page-header-meta" id="trendingSummaryLine">Loading...</span>
+                </div>
+                <span class="page-header-updated" id="updatedAtLabel"></span>
+            </section>
+
+            <!-- Unified Control Bar -->
+            <section class="trending-toolbar">
+                <div class="toolbar-row">
+                    <span class="toolbar-label">Category</span>
+                    <div class="category-scroll" id="trendingCategories">
                         <button class="category-button active" data-category="all">All</button>
                     </div>
-                    <div class="sort-controls" id="sortControls" role="group" aria-label="Sort papers">
-                        <button class="sort-pill active" data-sort="smart" title="Matched keywords/authors first, then Heat">Smart</button>
-                        <button class="sort-pill" data-sort="heat" title="Highest Heat score first">Heat</button>
-                        <button class="sort-pill" data-sort="rising" title="Fastest rising papers first">Rising</button>
-                        <button class="sort-pill" data-sort="default" title="Original arXiv order">Default</button>
-                    </div>
                 </div>
-                <div class="filter-label-container">
-                    <span class="filter-nav-label">Filter</span>
-                    <div id="textSearchContainer" class="text-search">
-                        <button id="textSearchToggle" class="icon-button" title="Search papers">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <div class="toolbar-row toolbar-controls-row">
+                    <div class="control-group">
+                        <span class="toolbar-label">Metric</span>
+                        <div class="segmented-control" id="metricToggle">
+                            <button class="seg-btn active" data-metric="score">Heat Score</button>
+                            <button class="seg-btn" data-metric="velocity">Rising (Δ)</button>
+                        </div>
+                    </div>
+                    <div class="control-group search-group">
+                        <div class="trending-search-box">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <circle cx="11" cy="11" r="8"></circle>
                                 <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                             </svg>
-                        </button>
-                        <div class="search-input-wrapper" style="display: none;">
-                            <input id="textSearchInput" type="text" placeholder="Search title, abstract, author..." aria-label="Search" />
-                            <button id="textSearchClear" class="clear-x" title="Clear" style="display: none;">×</button>
-                        </div>
-                    </div>
-                    <div class="filter-scroll" id="filterTags"></div>
-                </div>
-            </div>
-        </header>
-
-        <main>
-            <div class="date-picker-modal" id="datePickerModal">
-                <div class="date-picker-content">
-                    <div class="date-picker-body">
-                        <h3 class="date-picker-title">Select Date</h3>
-                        <div class="flatpickr-container">
-                            <input type="text" id="datepicker" placeholder="Select Date" data-input>
-                        </div>
-                        <div class="date-range-selector">
-                            <span class="toggle-label">Range</span>
-                            <label class="toggle-switch">
-                                <input type="checkbox" id="dateRangeMode">
-                                <span class="toggle-slider"></span>
-                            </label>
+                            <input type="text" id="trendingSearchInput" placeholder="Filter title, author, repo..." />
+                            <button id="trendingSearchClear" style="display:none;" title="Clear">×</button>
                         </div>
                     </div>
                 </div>
-            </div>
+            </section>
 
-            <div class="paper-container" id="paperContainer">
-                <div class="loading-container">
-                    <div class="loading-spinner"></div>
-                    <p>Loading papers...</p>
+            <!-- Ranked Leaderboard -->
+            <section class="leaderboard-section">
+                <div class="leaderboard-header">
+                    <div class="leaderboard-title-wrap">
+                        <h2>Leaderboard</h2>
+                        <span class="leaderboard-count" id="leaderboardCount">0</span>
+                    </div>
+                    <span class="leaderboard-hint">Click any paper to inspect AI summary, heat breakdown &amp; archived links</span>
                 </div>
-            </div>
+                <div class="paper-container" id="trendingPaperContainer">
+                    <div class="loading-container">
+                        <div class="loading-spinner"></div>
+                        <p>Loading trending papers...</p>
+                    </div>
+                </div>
+            </section>
         </main>
 
+        <!-- Paper Details Modal -->
         <div class="paper-modal" id="paperModal">
             <div class="paper-modal-content">
                 <div class="paper-modal-header">
@@ -151,7 +137,7 @@
                 <div class="paper-modal-body" id="modalBody"></div>
                 <div class="paper-modal-footer">
                     <div class="paper-navigation">
-                        <span class="navigation-hint">← → navigate · space random</span>
+                        <span class="navigation-hint">← → navigate · Esc close</span>
                         <span id="paperPosition" class="paper-position">-</span>
                     </div>
                     <div class="paper-modal-buttons">
@@ -186,13 +172,13 @@
                 </div>
             </div>
         </div>
-    </div>
 
-    <footer>
-        <div class="footer-content">
-            <p>&copy; 2025 daily-arXiv-ai-enhanced · 内容由 AI 生成，请仔细甄别 · <a href="https://github.com/dw-dengwei/daily-arXiv-ai-enhanced" target="_blank">GitHub</a></p>
-        </div>
-    </footer>
+        <footer>
+            <div class="footer-content">
+                <p>&copy; 2025 daily-arXiv-ai-enhanced · Heat signals aggregated from Hugging Face &amp; GitHub · <a href="https://github.com/dw-dengwei/daily-arXiv-ai-enhanced" target="_blank">GitHub</a></p>
+            </div>
+        </footer>
+    </div>
 
     <button id="backToTop" class="back-to-top" title="Back to top">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -200,6 +186,21 @@
         </svg>
     </button>
 
-    <script src="js/app.js?v=2.2.1"></script>
+    <script>
+        (function() {
+            var params = new URLSearchParams(window.location.search);
+            var strKeys = ['category', 'json', 'author', 'keywords', 'sort'];
+            var numKeys = ['min_heat', 'top_k', 'days'];
+            var isSkillApi =
+                strKeys.some(function(k) { return Boolean(params.get(k)); }) ||
+                numKeys.some(function(k) {
+                    var v = params.get(k);
+                    return v !== null && v !== '' && Number.isFinite(Number(v));
+                });
+            var script = document.createElement('script');
+            script.src = isSkillApi ? 'js/app.js?v=2.3.1' : 'js/trending.js?v=2.8.1';
+            document.body.appendChild(script);
+        })();
+    </script>
 </body>
 </html>

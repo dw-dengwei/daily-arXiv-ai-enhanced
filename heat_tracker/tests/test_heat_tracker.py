@@ -135,6 +135,77 @@ class TestLinkExtraction(unittest.TestCase):
         self.assertIn("template_blacklist", ignored_reasons)
         self.assertIn("body_secondary_repo", ignored_reasons)
 
+    def test_project_page_blocks_third_party_hf_baselines_and_title_github_links(self):
+        # Regression test for VideoCoS (MiniMax-H3 in footer), Nanolize (pallets/click in body), and BHA (MAE/SDXL-Turbo)
+        videocos_html = """
+        <html><body>
+          <header class="hero">
+            <a class="btn" href="https://github.com/Yui010206/VideoCoS-code">Code</a>
+            <a class="btn" href="https://huggingface.co/datasets/Shoubin/VideoCoS-demo">Demo</a>
+          </header>
+          <footer>
+            <p>Built with <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3">MiniMax-H3</a>,
+            evaluates on <a href="https://huggingface.co/datasets/nyu-visionx/VSI-Bench">VSI-Bench</a>.</p>
+          </footer>
+        </body></html>
+        """
+        vc = parse_project_page_html(
+            videocos_html,
+            "https://videocos.github.io/",
+            paper_title="VideoCoS: When Do Executable World States Help Video Reasoning?",
+        )
+        self.assertEqual([r["full_name"] for r in vc["github_code_repos"]], ["Yui010206/VideoCoS-code"])
+        self.assertEqual([(a["type"], a["id"]) for a in vc["hf_assets"]], [("dataset", "Shoubin/VideoCoS-demo")])
+
+        nanolize_html = """
+        <html><body>
+          <p><a class="btn gh" href="https://github.com/NVlabs/nanolize">Get the code</a></p>
+          <ul>
+            <li><a href="https://github.com/pallets/click" title="pallets/click on GitHub"><b>click</b></a></li>
+            <li><a href="https://github.com/jab/bidict" title="jab/bidict on GitHub"><b>bidict</b></a></li>
+          </ul>
+        </body></html>
+        """
+        nl = parse_project_page_html(nanolize_html, "https://nvlabs.github.io/nanolize/", paper_title="Nanolize Code with Agents")
+        self.assertEqual([r["full_name"] for r in nl["github_code_repos"]], ["NVlabs/nanolize"])
+
+        bha_html = """
+        <html><body>
+          <a class="pb" href="https://huggingface.co/spaces/LidongYang/BHA">Demo</a>
+          <ul>
+            <li><a href="https://github.com/mlfoundations/open_clip">OpenCLIP</a></li>
+            <li><a href="https://github.com/facebookresearch/mae">MAE</a></li>
+            <li><a href="https://huggingface.co/stabilityai/sdxl-turbo">SDXL-Turbo</a></li>
+          </ul>
+        </body></html>
+        """
+        bha = parse_project_page_html(bha_html, "https://ncclab-sustech.github.io/BHA-project-page/", paper_title="Beyond Hierarchical Alignment")
+        self.assertEqual(bha["github_code_repos"], [])
+        self.assertEqual([(a["type"], a["id"]) for a in bha["hf_assets"]], [("space", "LidongYang/BHA")])
+
+    def test_verified_hf_paper_org_prevents_unrelated_hf_asset_attribution(self):
+        stub = build_paper_stub(
+            {
+                "id": "2611.35375",
+                "date": "2026-12-01",
+                "title": "VideoCoS: When Do Executable World States Help Video Reasoning?",
+                "authors": ["Shoubin Yu", "Mohit Bansal"],
+                "categories": ["cs.CV"],
+                "links": {
+                    "code_repos": ["https://github.com/Yui010206/VideoCoS-code"],
+                    "hf_assets": [
+                        {"type": "dataset", "id": "Shoubin/VideoCoS-demo", "url": "https://huggingface.co/datasets/Shoubin/VideoCoS-demo"},
+                        {"type": "model", "id": "MiniMaxAI/MiniMax-H3", "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3"},
+                    ],
+                },
+                "heat": {"score": 25.0, "stars": 12, "hf_upvotes": 8, "hf_asset_likes": 1},
+            },
+            hf_paper={"organization": {"name": "UNC-ChapelHill", "fullname": "University of North Carolina at Chapel Hill"}},
+        )
+        org_slugs = {o["slug"] for o in stub["orgs"]}
+        self.assertIn("uncchapelhill", org_slugs)
+        self.assertNotIn("minimaxai", org_slugs)
+
     def test_extract_paper_links_scans_comment_and_venue(self):
         paper = {
             "id": "2612.06456",
